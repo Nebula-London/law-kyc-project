@@ -1,0 +1,7 @@
+{% extends "staff/base.html" %}{% load portal_tags %}{% block title %}New client{% endblock %}
+{% block content %}<div class="head"><h1>New client</h1><p class="muted">Saving creates the client's Dropbox folder. Nothing is sent to them yet.</p></div>
+<form method="post" class="card stack">{% csrf_token %}
+{% if same_email %}<div class="note warning">{% icon "alert" %}<div><p>{{ same_email|length }} client{{ same_email|length|pluralize }} already use{{ same_email|length|pluralize:"s," }} this email address:</p><ul>{% for c in same_email %}<li><a href="{% url 'staff:client' c.pk %}">{{ c.full_name }} ({{ c.code }})</a></li>{% endfor %}</ul><p>If this is the same person, open their record and add a matter. If two people share the address, each will be able to see both matters in the portal.</p><label class="check"><input type="checkbox" name="separate" value="1"><span>This is a different person. Create a separate client.</span></label></div></div>{% endif %}
+<h2>Client details</h2><div class="cols">{% for field in client_form %}{% include "partials/field.html" %}{% endfor %}</div>
+<h2>Matter</h2><div class="cols">{% for field in matter_form %}{% include "partials/field.html" %}{% endfor %}</div>
+<button class="btn">Save and choose documents</button></form>{% endblock %}

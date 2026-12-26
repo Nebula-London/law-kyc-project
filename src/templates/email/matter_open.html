@@ -1,0 +1,1 @@
+{% extends "email/base.html" %}{% block content %}<p>The matter opening form for <strong>{{ client_name }}</strong> ({{ case_reference }}) has been filled in from their questionnaire. The conflict, identity, funds and sanctions checks still need you.</p>{% include "email/_button.html" with url=site_url|add:review_path label="Finish the form" colour="#1b365d" %}{% endblock %}

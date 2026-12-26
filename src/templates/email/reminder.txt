@@ -1,0 +1,13 @@
+Dear {{ first_name|safe }},
+
+We are still waiting for {{ outstanding_label }} before we can carry on with your case.
+{% for d in documents %}
+- {{ d.name|safe }}{% if d.rejected %}: please send again. {{ d.reason|safe }}{% elif d.unsent %}: you have added files but not pressed Send{% endif %}{% endfor %}
+{% if form_progress is not None %}
+Your information form is {{ form_progress }}% done. Everything you typed has been saved.
+{% endif %}
+Continue: {{ link|safe }}
+
+{{ contact_name|safe }}
+{{ firm.firm_name|safe }}
+Reference {{ case_reference|safe }}

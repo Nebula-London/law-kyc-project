@@ -1,0 +1,31 @@
+# Laid over docker-compose.yml on the real server. Caddy gets and renews the
+# HTTPS certificate by itself once DNS for SITE_ADDRESS points here.
+
+services:
+  proxy:
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS to the domain name, for example portal.example.co.uk}
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+
+  web:
+    environment:
+      APP_ENV: production
+      SEED_DEMO: "0"
+      SITE_URL: https://${SITE_ADDRESS}
+
+  worker:
+    environment:
+      APP_ENV: production
+      SITE_URL: https://${SITE_ADDRESS}
+
+  beat:
+    environment:
+      APP_ENV: production
+      SITE_URL: https://${SITE_ADDRESS}
+
+  # Never started in production.
+  mailpit:
+    profiles: [demo]

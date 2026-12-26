@@ -1,0 +1,9 @@
+Hello {{ first_name|safe }},
+
+Your access code is {{ code }}
+
+It works for {{ minutes }} minutes and can be used once. We will never ask you to read it out or send it to us.
+
+If you did not ask for a code, you can ignore this email.
+
+{{ firm.firm_name|safe }}

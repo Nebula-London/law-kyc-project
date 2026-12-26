@@ -1,0 +1,9 @@
+Dear {{ first_name|safe }},
+
+We have put a letter in your secure page: {{ letter_title|safe }}.{% if needs_acceptance %} Please read it and accept it there.{% endif %}
+
+Read the letter: {{ link|safe }}
+
+{{ contact_name|safe }}
+{{ firm.firm_name|safe }}
+Reference {{ case_reference|safe }}

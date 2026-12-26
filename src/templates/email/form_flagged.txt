@@ -1,0 +1,12 @@
+Dear {{ first_name|safe }},
+
+Thank you for your information form. We need a little more detail.
+{% for i in items %}
+{{ i.question|safe }}
+{{ i.message|safe }}
+{% endfor %}
+Answer our questions: {{ link|safe }}
+
+{{ contact_name|safe }}
+{{ firm.firm_name|safe }}
+Reference {{ case_reference|safe }}

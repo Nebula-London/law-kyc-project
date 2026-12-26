@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% load static portal_tags staff_tags %}
+{% block body %}<div class="shell">
+<div class="side"><a class="brand" href="{% url 'staff:dashboard' %}">{{ firm.firm_name }}</a>
+{% nav_counts as counts %}
+<nav aria-label="Main">
+<a href="{% url 'staff:dashboard' %}" {% current 'dashboard' %}>{% icon "grid" %}Matters</a>
+<a href="{% url 'staff:review' %}" {% current 'review' 'submission' %}>{% icon "check" %}To review{% if counts.review %}<span class="count">{{ counts.review }}</span>{% endif %}</a>
+<a href="{% url 'staff:clients' %}" {% current 'clients' 'client' 'client_new' %}>{% icon "people" %}Clients</a>
+{% if 3 in optional_modules %}<a href="{% url 'staff:compliance' %}" {% current 'compliance' %}>{% icon "calendar" %}Dates and post{% if counts.compliance %}<span class="count">{{ counts.compliance }}</span>{% endif %}</a>{% endif %}
+{% if 4 in optional_modules %}<a href="{% url 'staff:unfiled' %}" {% current 'unfiled' %}>{% icon "mail" %}Unfiled email{% if counts.unfiled %}<span class="count">{{ counts.unfiled }}</span>{% endif %}</a>{% endif %}
+{% if 5 in optional_modules %}<a href="{% url 'staff:time_report' %}" {% current 'time_report' %}>{% icon "clock" %}Time</a>{% endif %}
+{% if user.is_firm_admin %}<a href="{% url 'staff:settings' %}" {% if '/staff/settings/' in request.path %}aria-current="page"{% endif %}>{% icon "gear" %}Settings</a>{% endif %}
+</nav>
+<div class="who"><div>{{ user.display_name }}<br><span class="small">{{ user.get_role_display }}</span></div><form method="post" action="{% url 'staff:logout' %}">{% csrf_token %}<button class="link">Sign out</button></form></div></div>
+<main class="main" id="content">{% include "partials/messages.html" %}{% block content %}{% endblock %}</main></div>{% endblock %}
+{% block scripts %}<script type="module" src="{% static 'js/staff.js' %}"></script>{% endblock %}

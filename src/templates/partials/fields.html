@@ -1,0 +1,1 @@
+{% for error in form.non_field_errors %}<div class="note error"><div>{{ error }}</div></div><br>{% endfor %}{% for field in form %}{% include "partials/field.html" %}{% endfor %}

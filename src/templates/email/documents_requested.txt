@@ -1,0 +1,21 @@
+Dear {{ first_name|safe }},
+
+We have started work on your case, {{ matter_title|safe }} (reference {{ case_reference|safe }}).
+{% if due %}
+Please send everything within {{ sla_days }} days, by {{ due }}.
+{% endif %}
+Upload My Documents: {{ link|safe }}
+
+The link opens your secure page. We email you a short code each time you use it.
+{% if has_form %}
+Complete your information form. Your answers save as you go.
+{% endif %}{% if groups %}
+Upload these documents:
+{% for g in groups %}
+{{ g.name|safe }}
+{% for d in g.documents %}- {{ d.name|safe }}{% if not d.mandatory %} (optional){% endif %}
+{% endfor %}{% endfor %}{% endif %}
+Please do not send documents by WhatsApp or email. If you get stuck, reply to this email{% if firm.firm_phone %} or call {{ firm.firm_phone }}{% endif %}.
+
+{{ contact_name|safe }}
+{{ firm.firm_name|safe }}

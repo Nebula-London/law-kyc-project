@@ -1,0 +1,8 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light"></head>
+<body style="margin:0;padding:0;background:#f4f6f9;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#17212e">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f9"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background:#ffffff;border:1px solid #d5dbe3">
+<tr><td style="background:#1b365d;color:#ffffff;padding:18px 28px;font-family:Georgia,serif;font-size:20px;font-weight:bold">{{ firm.firm_name }}</td></tr>
+<tr><td style="padding:28px">{% block content %}{% endblock %}</td></tr>
+<tr><td style="padding:18px 28px;border-top:1px solid #d5dbe3;color:#55606e;font-size:13px">{% block foot %}{{ firm.firm_name }}{% if firm.firm_address %}, {{ firm.firm_address|linebreaksbr }}{% endif %}{% if firm.firm_phone %}<br>{{ firm.firm_phone }}{% endif %}{% if firm.sra_number %}<br>Authorised and regulated by the Solicitors Regulation Authority, number {{ firm.sra_number }}{% endif %}{% endblock %}</td></tr>
+</table></td></tr></table></body></html>

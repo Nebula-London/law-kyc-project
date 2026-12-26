@@ -1,0 +1,1 @@
+{% extends "portal/gate.html" %}{% block title %}Link expired{% endblock %}{% block content %}<h1>This link no longer works</h1><p>It may be old, or your case may have been closed. You can still <a href="{% url 'portal:login' %}">sign in with your email address</a>.</p>{% if firm.firm_phone %}<p>If that does not work, call us on {{ firm.firm_phone }}.</p>{% endif %}{% endblock %}

@@ -1,0 +1,7 @@
+Hello {{ name|safe }},
+
+An account has been created for you on the {{ firm.firm_name|safe }} portal. Your username is {{ username|safe }}.
+
+Set my password: {{ url|safe }}
+
+The link works for three days.

@@ -1,0 +1,28 @@
+{
+	admin off
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Every file is under 5 MB by the time it leaves the browser.
+	request_body {
+		max_size 6MB
+	}
+
+	# Portal links carry a token, so the address of these requests is never logged.
+	reverse_proxy web:8000 {
+		# Tells the application how the visitor connected.
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	header {
+		-Server
+		-Via
+	}
+
+	handle_errors {
+		header Content-Type "text/html; charset=utf-8"
+		respond "<!doctype html><title>Back soon</title><h1>We will be back in a moment</h1><p>The site is restarting. Anything you have saved is safe. Please refresh in a minute.</p>" {err.status_code}
+	}
+}

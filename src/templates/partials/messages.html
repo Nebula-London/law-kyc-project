@@ -1,0 +1,1 @@
+{% load portal_tags %}{% if messages %}<div class="stack" role="status">{% for message in messages %}<div class="note {{ message.tags }}">{% if message.level_tag == "success" %}{% icon "check" %}{% elif message.level_tag == "error" %}{% icon "alert" %}{% else %}{% icon "info" %}{% endif %}<div>{{ message }}</div></div>{% endfor %}</div><br>{% endif %}

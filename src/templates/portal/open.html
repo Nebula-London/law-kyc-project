@@ -1,0 +1,1 @@
+{% extends "portal/gate.html" %}{% block title %}Welcome, {{ firm.firm_name }}{% endblock %}{% block content %}<h1>Hello {{ matter.client.first_name }}</h1><p>To keep your documents safe, we send a new code to {{ masked }} each time you open your case.</p><form method="post">{% csrf_token %}<button class="btn wide big">Email me my code</button></form>{% endblock %}

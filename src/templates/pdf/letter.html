@@ -1,0 +1,2 @@
+{% extends "pdf/base.html" %}{% load portal_tags %}{% block title %}{{ title }}{% endblock %}{% block footer %}{{ matter.client.code }}  {{ matter.case_reference|css_string }}{% endblock %}{% block content %}{% if address %}<p class="pre">{{ matter.client.full_name }}
+{{ address }}</p><p>{{ today|date:"j F Y" }}</p>{% endif %}<div>{{ body_html|safe }}</div>{% endblock %}

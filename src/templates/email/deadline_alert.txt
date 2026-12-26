@@ -1,0 +1,14 @@
+{% if for_staff %}{{ deadline_label|safe }} for {{ client_name|safe }} ({{ case_reference|safe }}) is on {{ date_label }}. {{ days_left }} days left.
+
+{{ site_url }}{{ review_path }}{% else %}Dear {{ first_name|safe }},
+
+There is an important date coming up on your case.
+
+{{ deadline_label|safe }}: {{ date_label }} ({{ days_left }} days from today)
+
+Please contact {{ contact_name|safe }} straight away if there is anything you still need to send us or if your circumstances have changed.
+
+Open my case: {{ link|safe }}
+
+{{ firm.firm_name|safe }}
+Reference {{ case_reference|safe }}{% endif %}

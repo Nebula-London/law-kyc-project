@@ -1,0 +1,7 @@
+{% if field.field.widget.input_type == "checkbox" and not field.field.choices %}
+<div class="field{% if field.errors %} has-error{% endif %}"><label class="check">{{ field }}<span>{{ field.label }}{% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}</span></label>{% for error in field.errors %}<p class="error">{{ error }}</p>{% endfor %}</div>
+{% elif field.widget_type == "checkboxselectmultiple" %}
+<fieldset class="field"><legend>{{ field.label }}</legend>{% for option in field %}<label class="check">{{ option.tag }}<span>{{ option.choice_label }}</span></label>{% endfor %}{% for error in field.errors %}<p class="error">{{ error }}</p>{% endfor %}</fieldset>
+{% else %}
+<div class="field{% if field.errors %} has-error{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required %} <span class="optional">(optional)</span>{% endif %}</label>{% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}{{ field }}{% for error in field.errors %}<p class="error">{{ error }}</p>{% endfor %}</div>
+{% endif %}

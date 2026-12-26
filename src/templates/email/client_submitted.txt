@@ -1,0 +1,7 @@
+{{ client_name|safe }} has sent {{ count_label }} for {{ matter_title|safe }} ({{ case_reference|safe }}).
+{% for i in items %}
+{{ i.name|safe }}{% if i.resolves_rejection %} (version {{ i.version }}, replaces an earlier one){% endif %}
+{% for f in i.files %}- {{ f|safe }}
+{% endfor %}{% if i.note %}Note from client: {{ i.note|safe }}
+{% endif %}{% endfor %}
+Open Review Dashboard: {{ site_url }}{{ review_path }}

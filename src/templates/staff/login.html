@@ -1,0 +1,4 @@
+{% extends "staff/gate.html" %}{% block title %}Staff sign in{% endblock %}
+{% block content %}<h1>Staff sign in</h1>
+<form method="post">{% csrf_token %}<input type="hidden" name="next" value="{{ next }}">{% include "partials/fields.html" %}<button class="btn wide">Continue</button></form>
+<p class="small muted"><br>We will text a code to your mobile. <a href="{% url 'staff:forgot' %}">Forgotten your password?</a></p>{% endblock %}

@@ -1,0 +1,3 @@
+The matter opening form for {{ client_name|safe }} ({{ case_reference|safe }}) has been filled in from their questionnaire. The conflict, identity, funds and sanctions checks still need you.
+
+Finish the form: {{ site_url }}{{ review_path }}

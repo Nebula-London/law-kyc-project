@@ -1,0 +1,196 @@
+# Demo by default:   docker compose up --build
+# Production:        docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Nothing but the proxy (and, in the demo, the test inbox) is reachable from outside.
+
+name: example-legal-services
+
+x-app: &app
+  image: example-legal-services:local
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment: &app-env
+    APP_ENV: ${APP_ENV:-demo}
+    SITE_URL: ${SITE_URL:-http://localhost:8080}
+    POSTGRES_HOST: db
+    POSTGRES_DB: examplelegal
+    POSTGRES_USER: examplelegal
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demo-insecure-db-password}
+    REDIS_URL: redis://redis:6379/0
+    DATA_DIR: /data
+  volumes:
+    - app-data:/data
+  networks: [internal, outbound]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ["/tmp:size=256m"]
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:8080}
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal, outbound]
+    depends_on:
+      web: { condition: service_healthy }
+    logging: *logging
+
+  web:
+    <<: *app
+    build:
+      context: .
+      target: app
+    command: web
+    environment:
+      <<: *app-env
+      SEED_DEMO: ${SEED_DEMO:-1}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_MOBILE: ${ADMIN_MOBILE:-}
+      ADMIN_FIRST_NAME: ${ADMIN_FIRST_NAME:-}
+      ADMIN_LAST_NAME: ${ADMIN_LAST_NAME:-}
+    depends_on: &data-ready
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/healthz', headers={'Host': __import__('os').environ['SITE_URL'].split('//')[1].split('/')[0]}), timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+  worker:
+    <<: *app
+    command: worker
+    depends_on: &app-ready
+      <<: *data-ready
+      web: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME --timeout 8 | grep -q pong"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+
+  # Runs the timers: reminders, grouped alerts, retries. There must only ever be one.
+  beat:
+    <<: *app
+    command: beat
+    depends_on: *app-ready
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: examplelegal
+      POSTGRES_USER: examplelegal
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demo-insecure-db-password}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U examplelegal -d examplelegal"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  # Demo inbox for every email and text message: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+    networks: [internal, outbound]
+
+  # Optional virus scanning: add "antivirus" to COMPOSE_PROFILES and set CLAMAV_HOST=clamav.
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    profiles: [antivirus]
+    volumes:
+      - clamav-data:/var/lib/clamav
+    networks: [internal, outbound]
+
+  # Nightly database dump, kept for 14 days: add "backup" to COMPOSE_PROFILES.
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    profiles: [backup]
+    environment:
+      PGHOST: db
+      PGUSER: examplelegal
+      PGDATABASE: examplelegal
+      PGPASSWORD: ${POSTGRES_PASSWORD:-demo-insecure-db-password}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    entrypoint: ["sh", "/backup.sh"]
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+      - app-data:/app-data:ro
+    networks: [internal]
+    depends_on:
+      db: { condition: service_healthy }
+
+  # docker compose --profile test run --rm --build test
+  test:
+    build:
+      context: .
+      target: test
+    profiles: [test]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: examplelegal
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-demo-insecure-db-password}
+    networks: [internal]
+    depends_on:
+      db: { condition: service_healthy }
+
+networks:
+  # No route to the internet, so the database and Redis cannot be reached or reach out.
+  internal: { internal: true }
+  outbound: {}
+
+volumes:
+  db-data:
+    name: example-legal-services_db-data
+    external: true
+  redis-data:
+    name: example-legal-services_redis-data
+  app-data:
+    name: example-legal-services_app-data
+    external: true
+  caddy-data:
+    name: example-legal-services_caddy-data
+  caddy-config:
+    name: example-legal-services_caddy-config
+  clamav-data:
+    name: example-legal-services_clamav-data

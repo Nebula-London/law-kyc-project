@@ -1,0 +1,6 @@
+{% extends "portal/base.html" %}{% load static portal_tags %}{% block title %}{{ section.title }}{% endblock %}{% block steps %}<p><a href="{% url 'portal:form' matter.pk %}">All sections</a></p>{% endblock %}
+{% block content %}<div class="saved row between"><span class="muted">Section {{ number }} of {{ count }}</span><span class="state" role="status" data-state>{% if payload.readOnly %}Sent{% elif form.saved_at %}Last saved {{ form.saved_at|date:"j M, H:i" }}{% else %}Answers save as you type{% endif %}</span></div>
+<h1>{{ section.title }}</h1><p>{{ intro }}</p><br><div data-form></div>{{ payload|json_script:"form-data" }}
+<noscript><div class="note error"><div>This form needs JavaScript. Please switch it on or use another browser.</div></div></noscript>
+<div class="dialog-actions">{% if previous %}<a class="btn quiet" href="{% url 'portal:form_section' matter.pk previous.key %}" data-leave>Back</a>{% else %}<span></span>{% endif %}{% if next and form.status == "open" %}<a class="btn" href="{% url 'portal:form_section' matter.pk next.key %}" data-leave>Next: {{ next.title }}</a>{% else %}<a class="btn" href="{% url 'portal:form_check' matter.pk %}" data-leave>Check your answers</a>{% endif %}</div>{% endblock %}
+{% block scripts %}{{ block.super }}<script type="module" src="{% static 'js/questionnaire.js' %}"></script>{% endblock %}

@@ -1,0 +1,3 @@
+{{ client_name|safe }} has sent version {{ version }} of the information form for {{ matter_title|safe }} ({{ case_reference|safe }}).
+
+Review the form: {{ site_url }}{{ review_path }}
