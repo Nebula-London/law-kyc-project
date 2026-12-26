@@ -133,15 +133,17 @@ def test_every_download_is_recorded(demo, staff_browser, solicitor_after_demo):
 
 GOOD = {
     "APP_ENV": "production", "SECRET_KEY": "k" * 50, "FIELD_ENCRYPTION_KEYS": "e" * 40, "POSTGRES_PASSWORD": "p", "SITE_URL": "https://portal.example",
-    "SMS_BACKEND": "twilio", "TWILIO_ACCOUNT_SID": "a", "TWILIO_AUTH_TOKEN": "b", "TWILIO_FROM": "+441", "EMAIL_HOST": "smtp.example",
-    "DROPBOX_APP_KEY": "a", "DROPBOX_APP_SECRET": "b",
+    "SMS_BACKEND": "none", "EMAIL_HOST": "smtp.example", "CLOUD_BACKEND": "local",
 }
 
 
 @pytest.mark.parametrize("change, message", [
     ({}, ""), ({"SECRET_KEY": ""}, "SECRET_KEY"), ({"FIELD_ENCRYPTION_KEYS": "short"}, "FIELD_ENCRYPTION_KEYS"), ({"SITE_URL": "http://portal.example"}, "https"),
-    ({"SMS_BACKEND": "email"}, "twilio"), ({"EMAIL_HOST": ""}, "EMAIL_HOST"), ({"CLOUD_BACKEND": "local"}, "dropbox"), ({"POSTGRES_PASSWORD": ""}, "POSTGRES_PASSWORD"),
-    ({"DEBUG": "1"}, "DEBUG")])
+    ({"SMS_BACKEND": "email"}, "twilio"), ({"SMS_BACKEND": "twilio"}, "TWILIO_ACCOUNT_SID"), ({"EMAIL_HOST": ""}, "EMAIL_HOST"),
+    ({"CLOUD_BACKEND": "dropbox"}, "DROPBOX_APP_KEY"), ({"POSTGRES_PASSWORD": ""}, "POSTGRES_PASSWORD"),
+    ({"DEBUG": "1"}, "DEBUG"),
+    ({"SMS_BACKEND": "twilio", "TWILIO_ACCOUNT_SID": "a", "TWILIO_AUTH_TOKEN": "b", "TWILIO_FROM": "+441",
+      "CLOUD_BACKEND": "dropbox", "DROPBOX_APP_KEY": "a", "DROPBOX_APP_SECRET": "b"}, "")])
 def test_production_refuses_unsafe_settings(change, message):
     env = {"PATH": os.environ["PATH"], **GOOD, **change}
     run = subprocess.run([sys.executable, "-c", "import config.settings"], env=env, cwd=live.BASE_DIR, capture_output=True, text=True, check=False)

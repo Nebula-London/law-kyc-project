@@ -1,5 +1,6 @@
 import os
 
+from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
@@ -22,7 +23,9 @@ class Command(BaseCommand):
             last_name=os.environ.get("ADMIN_LAST_NAME", ""), role=User.Role.SOLICITOR, is_firm_admin=True,
         )
         try:
-            user.mobile = normalise_mobile(os.environ.get("ADMIN_MOBILE", ""))
+            mobile = os.environ.get("ADMIN_MOBILE", "")
+            if mobile or settings.SMS_BACKEND == "twilio":
+                user.mobile = normalise_mobile(mobile)
             validate_password(password, user)
             user.set_password(password)
             user.full_clean()

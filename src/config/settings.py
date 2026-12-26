@@ -146,6 +146,8 @@ OTP_LIFETIME_MINUTES = env_int("OTP_LIFETIME_MINUTES", 10)
 OTP_MAX_ATTEMPTS = 5
 OTP_RESEND_SECONDS = env_int("OTP_RESEND_SECONDS", 45)
 OTP_MAX_PER_HOUR = env_int("OTP_MAX_PER_HOUR", 8)
+# Temporary diagnostic: also write generated sign-in codes to the console logs.
+ECHO_OTP = env_bool("ECHO_OTP", False)
 MAGIC_LINK_DAYS = env_int("MAGIC_LINK_DAYS", 60)
 
 # --- Sessions and cookies -------------------------------------------------
@@ -223,7 +225,7 @@ EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", False)
 EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", False)
 EMAIL_TIMEOUT = 15
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "Example Legal Services <no-reply@examplelegal.example>")
-SMS_BACKEND = env("SMS_BACKEND", "email")  # twilio | email (demo inbox)
+SMS_BACKEND = env("SMS_BACKEND", "email")  # twilio | none (email code) | email (demo inbox)
 TWILIO_ACCOUNT_SID = env("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = env("TWILIO_AUTH_TOKEN")
 TWILIO_FROM = env("TWILIO_FROM")
@@ -289,11 +291,15 @@ if IS_PRODUCTION:
         problems.append("SITE_URL must start with https://")
     if DEBUG:
         problems.append("DEBUG must be off")
-    if SMS_BACKEND != "twilio" or not (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM):
-        problems.append("SMS_BACKEND=twilio and the three TWILIO_ settings are required for staff sign-in codes")
+    if SMS_BACKEND not in {"twilio", "none"}:
+        problems.append("SMS_BACKEND must be twilio or none (email is demo-only)")
+    elif SMS_BACKEND == "twilio" and not (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM):
+        problems.append("TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM are required when SMS_BACKEND=twilio")
     if EMAIL_HOST == "mailpit":
         problems.append("EMAIL_HOST must point at a real mail server")
-    if CLOUD_BACKEND != "dropbox" or not (DROPBOX_APP_KEY and DROPBOX_APP_SECRET):
-        problems.append("CLOUD_BACKEND=dropbox, DROPBOX_APP_KEY and DROPBOX_APP_SECRET are required")
+    if CLOUD_BACKEND not in {"dropbox", "local"}:
+        problems.append("CLOUD_BACKEND must be dropbox or local")
+    elif CLOUD_BACKEND == "dropbox" and not (DROPBOX_APP_KEY and DROPBOX_APP_SECRET):
+        problems.append("DROPBOX_APP_KEY and DROPBOX_APP_SECRET are required when CLOUD_BACKEND=dropbox")
     if problems:
         raise ImproperlyConfigured("Refusing to start in production:\n - " + "\n - ".join(problems))

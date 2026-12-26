@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 import pytest
@@ -220,6 +221,26 @@ def test_security_headers(client, db):
     reply = client.get("/portal/login/")
     assert "default-src 'none'" in reply["Content-Security-Policy"]
     assert reply["X-Frame-Options"] == "DENY" and "no-store" in reply["Cache-Control"]
+
+
+def test_echo_otp_logs_the_code_when_enabled(solicitor, settings, caplog, mailoutbox):
+    settings.SMS_BACKEND = "none"
+    settings.ECHO_OTP = True
+    with caplog.at_level("WARNING", logger="accounts.services"):
+        Browser().post("/staff/login/", {"username": "alex", "password": PASSWORD})
+    code = re.search(r"\b\d{6}\b", mailoutbox[-1].body).group(0)
+    assert f"ECHO_OTP staff sign-in code for alex ({solicitor.email}): {code}" in caplog.text
+
+
+def test_sign_in_code_by_email_when_sms_is_off(solicitor, settings, mailoutbox):
+    settings.SMS_BACKEND = "none"
+    solicitor.mobile = ""
+    solicitor.save(update_fields=["mobile"])
+    browser = Browser()
+    reply = browser.post("/staff/login/", {"username": "alex", "password": PASSWORD})
+    assert reply.url == "/staff/login/code/"
+    assert mailoutbox[-1].to == ["alex@firm.example"] and "sign-in code" in mailoutbox[-1].subject
+    assert b"Check your email" in browser.get("/staff/login/code/").content
 
 
 def test_twilio_request_and_failure(solicitor, settings, monkeypatch):

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout as auth_logout
 from django.contrib.auth.forms import SetPasswordForm
@@ -31,7 +32,7 @@ def login(request):
             messages.error(request, "Too many attempts. Please wait 15 minutes, or reset your password.")
         elif form.is_valid():
             user = form.get_user()
-            if not user.mobile:
+            if settings.SMS_BACKEND == "twilio" and not user.mobile:
                 messages.error(request, "Your account has no mobile number, so we cannot send a sign-in code. Ask an administrator to add one.")
             else:
                 try:
@@ -64,7 +65,11 @@ def code(request):
             return HttpResponseRedirect(next_url)
         audit.record("staff.code_failed", f"Wrong or expired code for {user.username}", request=request)
         form.add_error("code", "That code is wrong or has expired. Check it, or send a new one.")
-    return render(request, "staff/code.html", {"form": form, "masked": user.masked_mobile})
+    by_text = settings.SMS_BACKEND == "twilio"
+    return render(request, "staff/code.html", {
+        "form": form, "by_text": by_text,
+        "masked": user.masked_mobile if by_text else user.email,
+    })
 
 
 @require_POST

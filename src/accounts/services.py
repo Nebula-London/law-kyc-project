@@ -1,4 +1,5 @@
 """Sign-in flows for staff (password, then text message) and clients (emailed code)."""
+import logging
 import time
 
 from django.conf import settings
@@ -10,6 +11,8 @@ from notifications.services import queue_email
 from notifications.sms import send_sms
 
 from .models import OneTimeCode, User
+
+log = logging.getLogger(__name__)
 
 LINK_SALT = "portal-link"
 
@@ -35,8 +38,10 @@ def _code_was_used(identity):
 def start_staff_challenge(request, user):
     _check_code_limits(f"user:{user.pk}")
     row, code = OneTimeCode.issue(user=user)
+    if settings.ECHO_OTP:
+        log.warning("ECHO_OTP staff sign-in code for %s (%s): %s", user.username, user.email, code)
     send_sms(user.mobile, f"{code} is your Example Legal Services sign-in code. It expires in "
-                          f"{settings.OTP_LIFETIME_MINUTES} minutes. Never share it.")
+                          f"{settings.OTP_LIFETIME_MINUTES} minutes. Never share it.", email=user.email)
     request.session["staff_pending"] = {"user": user.pk, "code": row.pk, "at": time.time()}
 
 
@@ -92,6 +97,8 @@ def start_client_challenge(request, email):
     matter = Matter.objects.visible_to_clients().filter(client__email__iexact=email).select_related("client").first()
     row, code = OneTimeCode.issue(email=email)
     if matter:
+        if settings.ECHO_OTP:
+            log.warning("ECHO_OTP client sign-in code for %s: %s", email, code)
         queue_email(
             "login_code", email, {"code": code, "minutes": settings.OTP_LIFETIME_MINUTES,
                                   "first_name": matter.client.first_name},

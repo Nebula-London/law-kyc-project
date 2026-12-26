@@ -177,13 +177,15 @@ class StaffForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for name in ("first_name", "last_name", "mobile"):
+        for name in ("first_name", "last_name"):
             self.fields[name].required = True
+        self.fields["mobile"].required = settings.SMS_BACKEND == "twilio"
         if 5 not in settings.OPTIONAL_MODULES:
             del self.fields["hourly_rate"]
 
     def clean_mobile(self):
-        return normalise_mobile(self.cleaned_data["mobile"])
+        mobile = self.cleaned_data["mobile"]
+        return normalise_mobile(mobile) if mobile else ""
 
 
 # --- Modules 3 to 5 --------------------------------------------------------------

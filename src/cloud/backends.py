@@ -108,9 +108,11 @@ class DropboxBackend:
 
 
 class FolderBackend:
-    """Demo stand-in that writes the same structure to a folder on the server."""
+    """Writes the same structure to a folder on the server (demo or optional production storage)."""
 
-    label = "Demo folder"
+    @property
+    def label(self):
+        return "Demo folder" if not settings.IS_PRODUCTION else "Server folder"
 
     def __init__(self, root=None):
         self.root = (root or settings.DATA_DIR / "dropbox-demo").resolve()

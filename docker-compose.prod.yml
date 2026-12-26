@@ -1,14 +1,17 @@
-# Laid over docker-compose.yml on the real server. Caddy gets and renews the
-# HTTPS certificate by itself once DNS for SITE_ADDRESS points here.
+# Laid over docker-compose.yml on the real server. Nginx terminates HTTPS with
+# the certbot tree in /home/ubuntu/certs mounted at /etc/letsencrypt.
 
 services:
   proxy:
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS to the domain name, for example portal.example.co.uk}
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS to the domain name, for example kyc.rentoption.com}
     ports: !override
       - "80:80"
       - "443:443"
-      - "443:443/udp"
+    volumes: !override
+      - ./deploy/nginx.prod.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/back-soon.html:/usr/share/nginx/html/back-soon.html:ro
+      - /home/ubuntu/certs:/etc/letsencrypt:ro
 
   web:
     environment:

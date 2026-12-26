@@ -18,7 +18,8 @@ RUN python3 -m venv /opt/venv && pip install -r requirements.txt
 
 COPY src/ .
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
-RUN chmod 755 /usr/local/bin/entrypoint && APP_ENV=demo python manage.py collectstatic --noinput -v0
+RUN chmod 755 /usr/local/bin/entrypoint && APP_ENV=demo python manage.py collectstatic --noinput -v0 \
+ && chown -R app:app /app
 
 USER app
 VOLUME /data
@@ -29,7 +30,7 @@ CMD ["web"]
 FROM app AS test
 USER root
 COPY requirements-dev.txt pytest.ini ./
-RUN pip install -r requirements-dev.txt
+RUN pip install -r requirements-dev.txt && chown app:app /app/requirements-dev.txt /app/pytest.ini
 USER app
 ENV APP_ENV=test DATA_DIR=/tmp/data
 ENTRYPOINT []

@@ -10,10 +10,10 @@ Ordinary shared web hosting (cPanel and similar) cannot run this. Choose a UK or
 
 | Service | What to do | Goes in `.env` |
 |---|---|---|
-| Domain | Point `portal.yourfirm.co.uk` at the server | `SITE_ADDRESS` |
+| Domain | Point the domain on the certificate (e.g. `kyc.rentoption.com`) at the server | `SITE_ADDRESS` |
 | Email | Any SMTP service. Set up SPF, DKIM and DMARC for the sending domain, or codes will land in spam and clients cannot sign in | `EMAIL_...`, `DEFAULT_FROM_EMAIL` |
-| Twilio | A UK number or approved sender name | `TWILIO_...` |
-| Dropbox | At dropbox.com/developers create an app with **Scoped access** and **Full Dropbox**. Tick `account_info.read`, `files.metadata.read`, `files.metadata.write`, `files.content.read` and `files.content.write`. Add the redirect address `https://YOUR-DOMAIN/staff/settings/dropbox/return/` | `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` |
+| Twilio (optional) | A UK number or approved sender name. Leave `SMS_BACKEND=none` to email staff sign-in codes instead | `SMS_BACKEND=twilio`, `TWILIO_...` |
+| Dropbox (optional) | At dropbox.com/developers create an app with **Scoped access** and **Full Dropbox**. Tick `account_info.read`, `files.metadata.read`, `files.metadata.write`, `files.content.read` and `files.content.write`. Add the redirect address `https://YOUR-DOMAIN/staff/settings/dropbox/return/`. Leave `CLOUD_BACKEND=local` to keep files in the server's own encrypted folder | `CLOUD_BACKEND=dropbox`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` |
 
 Use a Dropbox business plan, not somebody's personal account.
 
@@ -25,11 +25,11 @@ nano .env                 # fill in the rest
 docker compose up -d --build
 ```
 
-Caddy gets the HTTPS certificate by itself. `.env` already selects the production files, so every later command is plain `docker compose ...`.
+Nginx terminates HTTPS using the certbot tree in `/home/ubuntu/certs` (mounted read-only at `/etc/letsencrypt` by `docker-compose.prod.yml`), with `SITE_ADDRESS` selecting `/etc/letsencrypt/live/<domain>/`. Renew it with the certbot container before it expires and reload nginx (`docker compose restart proxy`) so it picks up the new files. `.env` already selects the production files, so every later command is plain `docker compose ...`.
 
 Then, signed in as the administrator:
 
-1. **Settings > Dropbox**: connect, then press Test the connection.
+1. If you enabled Dropbox, **Settings > Dropbox**: connect, then press Test the connection.
 2. **Settings > Firm details**: address, telephone, SRA number, team mailbox.
 3. **Settings > Folders and file names**: agree these before the first real client. Existing folders are not renamed later.
 4. **Settings > Visa routes**: check every limit against the current Immigration Rules.

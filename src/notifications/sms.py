@@ -12,14 +12,22 @@ class SmsError(Exception):
     pass
 
 
-def send_sms(to, text):
+def send_sms(to, text, email=None):
     if settings.SMS_BACKEND == "twilio":
         return _twilio(to, text)
+    if settings.SMS_BACKEND == "none":
+        # SMS is optional: fall back to the staff member's email address.
+        if not email:
+            raise SmsError("Text messages are not configured on this server.")
+        try:
+            return send_mail("Your sign-in code", text, settings.DEFAULT_FROM_EMAIL, [email])
+        except Exception as exc:
+            raise SmsError("The sign-in code email could not be sent.") from exc
     if settings.SMS_BACKEND == "email":
         # Demo only (production refuses this setting): shows the text in Mailpit.
         send_mail(f"SMS to {to}", text, "sms-gateway@demo.example", [f"{to.lstrip('+')}@sms.demo.example"])
         return None
-    raise SmsError("SMS_BACKEND must be twilio or email.")
+    raise SmsError("SMS_BACKEND must be twilio, none or email.")
 
 
 def _twilio(to, text):

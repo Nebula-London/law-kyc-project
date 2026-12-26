@@ -2,11 +2,15 @@
 # Production:        docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
 # Nothing but the proxy (and, in the demo, the test inbox) is reachable from outside.
+# The proxy is nginx: plain HTTP on :8080 here, TLS on :80/:443 in production.
 
 name: example-legal-services
 
 x-app: &app
   image: example-legal-services:local
+  build:
+    context: .
+    target: app
   restart: unless-stopped
   env_file:
     - path: .env
@@ -33,16 +37,16 @@ x-app: &app
 
 services:
   proxy:
-    image: caddy:2-alpine
+    image: nginx:alpine
     restart: unless-stopped
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:-:8080}
+      HTTP_PORT: ${HTTP_PORT:-8080}
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
     ports:
-      - "${HTTP_PORT:-8080}:8080"
+      - "${HTTP_PORT:-8080}:${HTTP_PORT:-8080}"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
+      - ./deploy/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/back-soon.html:/usr/share/nginx/html/back-soon.html:ro
     networks: [internal, outbound]
     depends_on:
       web: { condition: service_healthy }
@@ -50,9 +54,6 @@ services:
 
   web:
     <<: *app
-    build:
-      context: .
-      target: app
     command: web
     environment:
       <<: *app-env
@@ -188,9 +189,5 @@ volumes:
   app-data:
     name: example-legal-services_app-data
     external: true
-  caddy-data:
-    name: example-legal-services_caddy-data
-  caddy-config:
-    name: example-legal-services_caddy-config
   clamav-data:
     name: example-legal-services_clamav-data

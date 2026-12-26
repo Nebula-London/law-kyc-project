@@ -48,7 +48,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). In short: run `scripts/setup.sh`, 
 ## How it fits together
 
 ```
-browser ── Caddy (HTTPS) ── web (Django) ── PostgreSQL
+browser ── nginx (HTTPS) ── web (Django) ── PostgreSQL
                               │
                             Redis ── worker (Celery) ── Dropbox, email, PDFs
                               │

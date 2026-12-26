@@ -1,4 +1,4 @@
 {% extends "staff/gate.html" %}{% block title %}Enter your code{% endblock %}
-{% block content %}<h1>Check your phone</h1><p>We sent a six-digit code to the {{ masked }}.</p>
+{% block content %}<h1>{% if by_text %}Check your phone{% else %}Check your email{% endif %}</h1><p>We sent a six-digit code to {{ masked }}.</p>
 <form method="post">{% csrf_token %}{% include "partials/fields.html" %}<button class="btn wide">Sign in</button></form><br>
 <form method="post" action="{% url 'staff:resend' %}">{% csrf_token %}<button class="link">Send a new code</button> <span class="muted">or</span> <a href="{% url 'staff:login' %}">start again</a></form>{% endblock %}
