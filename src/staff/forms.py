@@ -2,12 +2,13 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth.forms import AuthenticationForm
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
 from accounts.models import User, normalise_mobile
 from clients.models import Client, Matter
 from core.models import FirmSettings
 from documents import naming
-from documents.models import DocumentCategory, DocumentGroup, DocumentType
+from documents.models import DocumentCategory, DocumentGroup, DocumentGroupItem, DocumentType
 from intake import schema
 from intake.models import RouteTemplate
 from practice.models import Communication, Deadline, LetterTemplate, MatterOpening, TimeEntry
@@ -41,7 +42,22 @@ class CodeForm(forms.Form):
 class ClientForm(forms.ModelForm):
     class Meta:
         model = Client
-        fields = ["first_name", "last_name", "email", "phone"]
+        fields = ["first_name", "last_name", "email", "phone", "assigned_to"]
+        labels = {"assigned_to": "Assigned to"}
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not user.is_firm_admin:
+            del self.fields["assigned_to"]  # a new client is linked to whoever creates it
+            return
+        field = self.fields["assigned_to"]
+        able = Q(is_firm_admin=True) | Q(role__in=[User.Role.SOLICITOR, User.Role.CONSULTANT])
+        field.queryset = User.objects.filter(able, is_active=True) | User.objects.filter(pk=self.instance.assigned_to_id)
+        field.label_from_instance = lambda u: f"{u.username} ({u.display_name}, {u.get_role_display()})"
+        field.required = True
+        field.help_text = "Only this person and administrators can see the client."
+        if self.instance.assigned_to_id is None:
+            field.initial = user.pk
 
     def clean_phone(self):
         phone = self.cleaned_data["phone"].strip()
@@ -59,13 +75,7 @@ class MatterForm(forms.ModelForm):
 
     class Meta:
         model = Matter
-        fields = ["case_reference", "responsible"]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["responsible"].queryset = User.objects.filter(is_active=True)
-        self.fields["responsible"].label_from_instance = lambda u: f"{u.display_name}, {u.get_role_display()}"
-        self.fields["responsible"].empty_label = None
+        fields = ["case_reference"]
 
     def clean_case_reference(self):
         reference = self.cleaned_data["case_reference"].strip()
@@ -77,13 +87,8 @@ class MatterForm(forms.ModelForm):
 class MatterSettingsForm(forms.ModelForm):
     class Meta:
         model = Matter
-        fields = ["title", "responsible", "due_on", "auto_reminders", "reminder_interval_days"]
+        fields = ["title", "due_on", "auto_reminders", "reminder_interval_days"]
         widgets = {"due_on": DateInput()}
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["responsible"].queryset = User.objects.filter(is_active=True) | User.objects.filter(pk=self.instance.responsible_id)
-        self.fields["responsible"].label_from_instance = lambda u: u.display_name
 
 
 class FirmForm(forms.ModelForm):
@@ -97,7 +102,7 @@ class RemindersForm(forms.ModelForm):
     class Meta:
         model = FirmSettings
         fields = ["reminders_enabled", "reminder_interval_days", "reminder_max", "reminder_hour", "reminder_weekends",
-                  "submission_notice_minutes", "rejection_notice_minutes", "deadline_alert_days", "file_review_months"]
+                  "review_notice_minutes", "deadline_alert_days", "file_review_months"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -129,13 +134,16 @@ class NamingForm(forms.ModelForm):
         return self._check("matter_folder_template", {"case_ref"}, {"case_ref"})
 
     def clean_file_name_template(self):
-        value = self._check("file_name_template", naming.FILE_TOKENS, {"document_type", "version"})
+        value = self._check("file_name_template", naming.FILE_TOKENS, {"version"})
+        # Without one of these, two documents on a case could end up with the same name.
+        if not {"doc_id", "document_type"} & naming.tokens_in(value):
+            raise ValidationError("This template must contain {doc_id} or {document_type}.")
         if "/" in value:
             raise ValidationError("A file name cannot contain /.")
         return value
 
     def clean_docket_name_template(self):
-        value = self._check("docket_name_template", naming.FILE_TOKENS - {"category", "document_type"}, {"version"})
+        value = self._check("docket_name_template", naming.FILE_TOKENS - {"category", "document_type", "doc_id"}, {"version"})
         if "/" in value:
             raise ValidationError("A file name cannot contain /.")
         return value
@@ -148,10 +156,29 @@ class CategoryForm(forms.ModelForm):
 
 
 class DocumentTypeForm(forms.ModelForm):
+    groups = forms.ModelMultipleChoiceField(
+        DocumentGroup.objects.filter(is_archived=False), required=False, widget=forms.CheckboxSelectMultiple,
+        label="Ask for this document in",
+    )
+
     class Meta:
         model = DocumentType
         fields = ["category", "name", "short_name", "is_mandatory", "guidance", "position"]
-        widgets = {"guidance": forms.Textarea(attrs={"rows": 4})}
+        widgets = {"guidance": forms.Textarea(attrs={"rows": 8})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.initial["groups"] = list(self.instance.groups.values_list("pk", flat=True))
+
+    def save(self, commit=True):
+        doc_type = super().save(commit)
+        chosen = self.cleaned_data["groups"]
+        # Archived groups are not on the form, so their contents are left alone.
+        doc_type.group_items.filter(group__is_archived=False).exclude(group__in=chosen).delete()
+        for group in chosen:
+            DocumentGroupItem.objects.get_or_create(group=group, document_type=doc_type, defaults={"is_mandatory": doc_type.is_mandatory})
+        return doc_type
 
 
 class GroupForm(forms.ModelForm):

@@ -8,7 +8,7 @@ What the specification leaves open, where it contradicts itself, and what was bu
 
 **2. "180 days for ILR and citizenship" is not right for citizenship (2.3).** Naturalisation is tested on total absence: 450 days in five years and 90 in the last twelve months (270 in three years for spouses of British citizens). There are two citizenship routes, one with each set of limits.
 
-**3. How long to keep files.** Not mentioned. The system keeps everything for ever and has no delete button for matters. UK GDPR requires a retention period, so the firm must set one before a purge can be built.
+**3. How long to keep files.** Not mentioned. Closing a case now zips its files into one archive, or they can be deleted for good. Nothing is deleted on a timer. UK GDPR requires a retention period, so the firm must set one and delete archives when it ends. Deleting removes files only: the answers to the information form and the history stay in the database.
 
 **4. Data protection paperwork (3.1).** The assumption names the Law Society. The regulator is the SRA, and it does not approve software. The larger duty is to the ICO: the form collects criminal records, immigration status and children's details, so a data protection impact assessment should be done before launch, along with processor agreements for Dropbox, Twilio, the mail provider and the host. "SRA compliant" describes how a firm works. Software can support it but cannot be it.
 
@@ -32,23 +32,25 @@ What the specification leaves open, where it contradicts itself, and what was bu
 ```
 /Clients/CL-00042_Priya-Sharma/IMM-2026-0042/
     Proof of Identity/
-        CL-00042_Passport-Main-Applicant_20260314_v2.pdf
-        Archive/CL-00042_Passport-Main-Applicant_20260310_v1.jpg
+        IMM-2026-0042_Priya-Sharma_D01-Passport-Main-Applicant_v2_20260314.pdf
+        Archive/IMM-2026-0042_Priya-Sharma_D01-Passport-Main-Applicant_v1_20260310.jpg
     Client Information Form/
-        CL-00042_Client-Information-Form_20260314_v1.pdf
+        IMM-2026-0042_Priya-Sharma_Client-Information-Form_v1_20260314.pdf
+/Clients/CL-00042_Priya-Sharma/IMM-2026-0042_Priya-Sharma_Case-Archive_20260901-101500.zip   (once closed)
 ```
 
-A version with several files adds `_p1of3` before the extension. Client numbers are assigned by the system.
+The parts are case reference, client name, document ID, version and date of upload. Document IDs (D01, D02) number the documents on one case and never change. A version with several files adds `_p1of3` before the extension. Client numbers are assigned by the system. Files saved under the earlier rule keep their names.
 
 ## Smaller choices worth knowing
 
 - **Four-day target** means calendar days from the invitation. Reminders go every two days at 9 am, skip weekends and stop after ten. All of this can be changed.
-- **Alerts are grouped.** One email per file would mean fifteen emails for one client. Uploads within 10 minutes share one alert and rejections within 5 minutes share one email, which also gives time to undo a slip. Set both to 0 for one email each. The demo uses 0.
-- **Compression loses detail.** A photo over 2.5 MB or a PDF over 5 MB is redrawn in the browser, and the larger original never leaves the client's device. Smaller files are kept byte for byte. Ask clients to keep their originals.
+- **One email each way.** The client saves as often as they like and presses Submit once, which sends the legal team one email listing everything. The client gets one email when every submitted document has been reviewed, five minutes after the last decision so that a slip can be undone. A solicitor can also press Send it now. The emails list documents and link to the portal. They do not attach them, because passports should not sit in mailboxes.
+- **Compression loses detail.** Only files over 5 MB are compressed, in the browser, and the larger original never leaves the client's device. A long PDF is split into parts so that small print stays readable. Anything under 5 MB is kept byte for byte. Ask clients to keep their originals.
 - **Emailed codes protect against forwarded links, not a stolen mailbox.** Someone who can read the client's email can sign in as them. That follows from 1.6B.
 - **Text message codes can be hijacked by SIM swapping.** They match the specification. An authenticator app would be stronger.
 - **People who share an email address share access.** The set-up screen warns about this.
-- **All staff can see all matters.** The specification does not ask for restrictions.
+- **Who sees which client.** Administrators see everyone. A Solicitor or Consultant sees only clients assigned to them, which means the ones they created unless an administrator has moved them. Everyone else gets "page not found". Legal Assistants have no access to clients until the firm decides what they should do. The team mailbox, if one is set, receives alerts about every client.
+- **Clients cannot open a document once they have submitted it.** They still see its name and status, and the reason if it is rejected. The information form is different: they can read and download their own answers.
 - **The portal is in English only.** Many clients would benefit from translation.
 - **Post (4.1)** produces a letter and a "to post" list. No print-and-post company is connected, because none is named.
 - **Attachments on received emails (4.2)** are listed by name and left in the mailbox.

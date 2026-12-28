@@ -20,15 +20,16 @@ docker compose up --build
 | http://localhost:8080/portal/ | Client portal. Use `priya.sharma@example.com` or `daniel.mensah@example.com` |
 | http://localhost:8025 | Test inbox. Every email **and** every text message arrives here, including sign-in codes |
 
-`consultant` and `assistant` use the same password and are not administrators. All people and documents are fictional. Start again from nothing with `docker compose down -v`.
+`alex` is the administrator and sees every client. `consultant` and `assistant` use the same password: the consultant sees only Sofia Rossi, whom she created, and the assistant sees no clients. All people and documents are fictional. Start again from nothing with `docker compose down -v`.
 
 A five-minute tour:
 
 1. Sign in as `alex` and get the code from the test inbox.
-2. Open Priya Sharma, review her payslips and reject them with a reason.
-3. In the test inbox, open the rejection email and press its button. You land on that exact document once you enter the emailed code.
-4. Upload a replacement. The solicitor alert arrives, version 1 moves to an Archive folder and version 2 takes its place.
+2. In Priya Sharma's row, press **To review**. Approve one document and reject the other. The client gets one email covering every decision, sent when the last document has been reviewed.
+3. In the test inbox, open that email and press its button. You land on the client portal once you enter the emailed code.
+4. Add files to two or three documents, pressing **Save** each time. Nothing is sent. Then press **Submit** once at the bottom of the list: the solicitor gets one email about all of them, and each earlier version moves to an Archive folder.
 5. Open Priya's Information form, press Query beside an answer and send it. She can now change only that answer.
+6. Under Matter settings, press **Close matter**. The files become one ZIP. Reopening the case puts them back.
 
 In the demo, "Dropbox" is a folder. To see it:
 
@@ -75,4 +76,4 @@ The database is the source of truth. Emails and Dropbox transfers are rows with 
 docker compose --profile test run --rm --build test
 ```
 
-195 tests run against PostgreSQL in about half a minute.
+239 tests run against PostgreSQL in about half a minute.

@@ -1,14 +1,16 @@
 import re
 from collections import OrderedDict
 from datetime import timedelta
+from itertools import chain
 
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_POST
 
 from accounts.services import make_portal_link
@@ -25,7 +27,7 @@ from intake.models import RouteTemplate
 from notifications import notices
 from notifications.services import render as render_email
 
-from .access import staff_required
+from .access import own, staff_required
 from .forms import ClientForm, MatterForm, MatterSettingsForm
 
 Doc = MatterDocument.Status
@@ -55,10 +57,38 @@ def matter_state(matter, docs):
         flags.add("overdue" if matter.is_overdue else "client")
     return {
         "key": key, "label": STATE_LABELS[key], "flags": flags, "review": review, "form_review": form_review,
+        "links": status_links(matter, docs), "url": state_url(matter, key, review),
         "total": len(docs), "uploaded": sum(d.status in (Doc.UNDER_REVIEW, Doc.APPROVED) for d in docs),
         "approved": sum(d.status == Doc.APPROVED for d in docs), "rejected": sum(d.status == Doc.REJECTED for d in docs),
         "client_todo": client_todo,
     }
+
+
+# What each link in the Status column lists. "todo" is everything the client still has to act on.
+DOCUMENT_FILTERS = OrderedDict([
+    ("under_review", ("To review", {Doc.UNDER_REVIEW})), ("rejected", ("Rejected", {Doc.REJECTED})),
+    ("approved", ("Approved", {Doc.APPROVED})), ("pending", ("Not uploaded", {Doc.PENDING})),
+    ("todo", ("Waiting for client", {Doc.PENDING, Doc.REJECTED})),
+])
+
+
+def status_links(matter, docs):
+    """One link per document status that has something in it."""
+    links = []
+    for key, (label, statuses) in DOCUMENT_FILTERS.items():
+        count = sum(d.status in statuses for d in docs)
+        if count and key != "todo":
+            links.append({"key": key, "label": label, "count": count, "url": f"/staff/matters/{matter.pk}/?status={key}"})
+    return links
+
+
+def state_url(matter, key, review):
+    """The overall status opens the documents behind it."""
+    base = f"/staff/matters/{matter.pk}/"
+    if key == "review":
+        return f"{base}?status=under_review" if review else f"{base}form/"
+    return {"overdue": f"{base}?status=todo", "client": f"{base}?status=todo", "complete": f"{base}?status=approved",
+            "draft": f"{base}requirements/"}.get(key, base)
 
 
 STATE_LABELS = OrderedDict([
@@ -78,7 +108,8 @@ def _rows(queryset):
 def dashboard(request):
     request.passive = request.headers.get("X-Live") == "1"
     query, wanted, mine = request.GET.get("q", "").strip(), request.GET.get("state", ""), request.GET.get("mine") == "1"
-    queryset = Matter.objects.all() if wanted == "closed" else Matter.objects.open()
+    queryset = Matter.objects.for_user(request.user)
+    queryset = queryset if wanted == "closed" else queryset.open()
     if wanted == "closed":
         queryset = queryset.filter(status=Matter.Status.CLOSED)
     if mine:
@@ -86,7 +117,7 @@ def dashboard(request):
     for word in query.split():
         queryset = queryset.filter(
             Q(client__first_name__icontains=word) | Q(client__last_name__icontains=word) | Q(case_reference__icontains=word)
-            | Q(client__email__icontains=word) | Q(title__icontains=word)
+            | Q(client__email__icontains=word) | Q(title__icontains=word) | Q(responsible__username__icontains=word)
         )
     rows = _rows(queryset)
     counts = {key: sum(key in r["state"]["flags"] for r in rows) for key in STATE_LABELS}
@@ -98,19 +129,19 @@ def dashboard(request):
     page = Paginator(rows, 40).get_page(request.GET.get("page"))
     return render(request, "staff/dashboard.html", {
         "page": page, "tiles": tiles, "q": query, "wanted": wanted, "mine": mine,
-        "cloud_ready": is_ready(), "unsynced": StoredFile.objects.filter(sync__in=["pending", "failed"]).count(),
-        "sync_failed": StoredFile.objects.filter(sync="failed").count(),
+        "cloud_ready": is_ready(), "unsynced": own(request, StoredFile.objects.filter(sync__in=["pending", "failed"])).count(),
+        "sync_failed": own(request, StoredFile.objects.filter(sync="failed")).count(),
     })
 
 
 @staff_required
 def review_queue(request):
-    rows = Submission.objects.filter(
+    rows = own(request, Submission.objects.filter(
         decision=Submission.Decision.WAITING, document__is_withdrawn=False, document__matter__status=Matter.Status.OPEN,
-    ).select_related("document__matter__client", "document__category").prefetch_related("files").order_by("submitted_at")
+    ), "document__matter").select_related("document__matter__client", "document__category").prefetch_related("files").order_by("submitted_at")
     from intake.models import Questionnaire
 
-    forms = Questionnaire.objects.filter(status="submitted").exclude(matter__status=Matter.Status.CLOSED).select_related(
+    forms = own(request, Questionnaire.objects.filter(status="submitted")).exclude(matter__status=Matter.Status.CLOSED).select_related(
         "matter__client", "route").order_by("submitted_at")
     return render(request, "staff/review_queue.html", {"rows": rows, "forms": forms})
 
@@ -120,7 +151,7 @@ def review_queue(request):
 @staff_required
 def client_list(request):
     query = request.GET.get("q", "").strip()
-    rows = Client.objects.prefetch_related("matters")
+    rows = Client.objects.for_user(request.user).select_related("assigned_to").prefetch_related("matters")
     for word in query.split():
         condition = Q(first_name__icontains=word) | Q(last_name__icontains=word) | Q(email__icontains=word) | Q(phone__icontains=word)
         digits = word.upper().removeprefix("CL-").lstrip("0")
@@ -133,24 +164,29 @@ def client_list(request):
 @staff_required
 def client_new(request):
     """Client set-up. Saving creates the client, the matter and the Dropbox folder."""
-    client_form = ClientForm(request.POST or None, prefix="c")
-    matter_form = MatterForm(request.POST or None, prefix="m", initial={"responsible": request.user.pk})
-    same_email = []
+    if not request.user.can_have_clients:
+        return render(request, "errors/403.html", {"needs_client_access": True}, status=403)
+    client_form = ClientForm(request.POST or None, prefix="c", user=request.user)
+    matter_form = MatterForm(request.POST or None, prefix="m")
+    same_email, hidden_match = [], False
     if request.method == "POST" and client_form.is_valid() & matter_form.is_valid():
-        same_email = list(Client.objects.filter(email__iexact=client_form.cleaned_data["email"]))
-        if not same_email or request.POST.get("separate") == "1":
+        matches = Client.objects.filter(email__iexact=client_form.cleaned_data["email"])
+        same_email = list(matches.for_user(request.user))
+        # Somebody else's client: say that the address is taken, and nothing more.
+        hidden_match = matches.count() > len(same_email)
+        if not matches.exists() or request.POST.get("separate") == "1":
             with transaction.atomic():
                 client = matters.register_client(user=request.user, **client_form.cleaned_data)
                 matter = _open(request, client, matter_form)
             return redirect("staff:requirements", matter.pk)
-    return render(request, "staff/client_new.html", {"client_form": client_form, "matter_form": matter_form, "same_email": same_email})
+    return render(request, "staff/client_new.html", {"client_form": client_form, "matter_form": matter_form, "same_email": same_email, "hidden_match": hidden_match})
 
 
 def _open(request, client, form):
     group = form.cleaned_data["group"]
     matter = matters.open_matter(
         client=client, case_reference=form.cleaned_data["case_reference"], title=group.name,
-        responsible=form.cleaned_data["responsible"], user=request.user, request=request,
+        user=request.user, request=request,
     )
     documents.set_requirements(matter, {
         item.document_type: {"mandatory": item.is_mandatory, "guidance": item.document_type.guidance}
@@ -164,15 +200,19 @@ def _open(request, client, form):
 
 @staff_required
 def client_detail(request, pk):
-    client = get_object_or_404(Client, pk=pk)
-    edit = ClientForm(request.POST if request.POST.get("form") == "details" else None, instance=client)
-    fresh = MatterForm(request.POST if request.POST.get("form") == "matter" else None, prefix="m", initial={"responsible": request.user.pk})
+    client = get_object_or_404(Client.objects.for_user(request.user).select_related("assigned_to", "created_by"), pk=pk)
+    edit = ClientForm(request.POST if request.POST.get("form") == "details" else None, instance=client, user=request.user)
+    fresh = MatterForm(request.POST if request.POST.get("form") == "matter" else None, prefix="m")
     if request.method == "POST":
         if request.POST.get("form") == "matter" and fresh.is_valid():
             return redirect("staff:requirements", _open(request, client, fresh).pk)
         if request.POST.get("form") == "details" and edit.is_valid():
-            changed = edit.changed_data
+            changed = [name for name in edit.changed_data if name != "assigned_to"]
+            to = edit.cleaned_data.pop("assigned_to", None)
             row = edit.save(commit=False)
+            if to:
+                matters.assign_client(Client.objects.get(pk=client.pk), to, request.user, request)
+                row.assigned_to = to
             if "email" in changed:
                 row.link_version += 1  # links sent to the old address stop working
             row.save()
@@ -188,8 +228,9 @@ def client_detail(request, pk):
 
 # --- Matters ---------------------------------------------------------------------------
 
-def get_matter(pk):
-    return get_object_or_404(Matter.objects.select_related("client", "responsible", "questionnaire__route"), pk=pk)
+def get_matter(request, pk):
+    """404, not 403, for somebody else's case, so its existence is not given away."""
+    return get_object_or_404(Matter.objects.for_user(request.user).select_related("client", "responsible", "questionnaire__route"), pk=pk)
 
 
 def matter_context(matter, tab):
@@ -201,12 +242,16 @@ def matter_context(matter, tab):
 @staff_required
 def matter_detail(request, pk):
     request.passive = request.headers.get("X-Live") == "1"
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     context = matter_context(matter, "documents")
+    wanted = request.GET.get("status", "")
+    wanted = wanted if wanted in DOCUMENT_FILTERS else ""
     grouped = OrderedDict()
     queryset = matter.documents.active().select_related("category").prefetch_related(
         Prefetch("submissions", Submission.objects.prefetch_related("files").select_related("reviewed_by")))
     for document in queryset:
+        if wanted and document.status not in DOCUMENT_FILTERS[wanted][1]:
+            continue
         document.versions = list(document.submissions.all())
         grouped.setdefault(document.category, []).append(document)
     try:
@@ -214,7 +259,9 @@ def matter_detail(request, pk):
     except CloudError:
         link = ""
     return render(request, "staff/matter.html", {
-        **context, "grouped": grouped, "folder_link": link,
+        **context, "grouped": grouped, "folder_link": link, "wanted": wanted,
+        "wanted_label": DOCUMENT_FILTERS[wanted][0] if wanted else "", "unsent": documents.unsent_decisions(matter),
+        "waiting": documents.waiting_for_review(matter), "archive": getattr(matter, "archive", None),
         "withdrawn": matter.documents.filter(is_withdrawn=True),
         "settings_form": MatterSettingsForm(instance=matter),
     })
@@ -223,7 +270,7 @@ def matter_detail(request, pk):
 @staff_required
 def requirements(request, pk):
     """Tick, untick and tailor what this client is asked for."""
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     form = getattr(matter, "questionnaire", None)
     chosen = {d.document_type_id: d for d in matter.documents.active() if d.document_type_id}
     if request.method == "POST":
@@ -252,7 +299,7 @@ def requirements(request, pk):
         except intake.NotEditable as exc:
             messages.error(request, str(exc))
             return redirect("staff:requirements", matter.pk)
-        matter = get_matter(pk)
+        matter = get_matter(request, pk)
         if matter.status == Matter.Status.DRAFT:
             return redirect("staff:invite", matter.pk)
         if added and matter.next_reminder_at is None and matter.auto_reminders:
@@ -292,7 +339,7 @@ def requirements(request, pk):
 @staff_required
 def invite(request, pk):
     """Shows the exact email before it goes out."""
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     if request.method == "POST":
         try:
             matters.send_invitation(matter, request.user, request)
@@ -321,7 +368,7 @@ def preview_invitation(matter, user):
 
 @staff_required
 def invite_preview(request, pk):
-    _, html = preview_invitation(get_matter(pk), request.user)
+    _, html = preview_invitation(get_matter(request, pk), request.user)
     response = HttpResponse(html)
     response["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
     response["X-Frame-Options"] = "SAMEORIGIN"
@@ -331,7 +378,7 @@ def invite_preview(request, pk):
 @staff_required
 @require_POST
 def remind(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     recently = matter.last_reminder_at and timezone.now() - matter.last_reminder_at < timedelta(minutes=2)
     if matter.status != Matter.Status.OPEN:
         messages.error(request, "Send the invitation first.")
@@ -351,7 +398,7 @@ def matter_url(matter):
 @staff_required
 @require_POST
 def matter_settings(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     form = MatterSettingsForm(request.POST, instance=matter)
     if form.is_valid():
         row = form.save(commit=False)
@@ -371,13 +418,23 @@ def matter_settings(request, pk):
 @staff_required
 @require_POST
 def matter_action(request, pk, action):
-    matter = get_matter(pk)
-    if action == "close":
-        matters.close_matter(matter, request.user, request)
-        messages.success(request, "Matter closed. The client can no longer open it.")
-    elif action == "reopen":
-        matters.reopen_matter(matter, request.user, request)
-        messages.success(request, "Matter reopened.")
+    matter = get_matter(request, pk)
+    if action == "reopen":
+        try:
+            matters.reopen_matter(matter, request.user, request)
+            messages.success(request, "Matter reopened. Archived files are being put back in their folders.")
+        except (matters.NotReady, documents.WorkflowError) as exc:
+            messages.error(request, str(exc))
+    elif action == "archive" and matter.status == Matter.Status.CLOSED:
+        with transaction.atomic():  # for cases closed before archives existed
+            documents.request_archive(matter, request.user)
+        messages.success(request, "The files are being zipped.")
+    elif action == "send-results":
+        with transaction.atomic():
+            sent = notices.tell_client_about_decisions(matter, request.user)
+            Matter.objects.filter(pk=matter.pk).update(review_notice_at=None)
+        messages.success(request, "The client is being sent one email with every decision so far.") if sent else messages.info(
+            request, "There are no new decisions to send.")
     elif action == "cancel-links":
         client = matter.client
         client.link_version += 1
@@ -390,8 +447,61 @@ def matter_action(request, pk, action):
 
 
 @staff_required
+def close(request, pk):
+    """Closing a case: zip and archive its files, or delete them for good."""
+    matter = get_matter(request, pk)
+    archive = getattr(matter, "archive", None)
+    already_closed = matter.status == Matter.Status.CLOSED
+    if already_closed and archive and archive.state == "purged":
+        return redirect("staff:matter", matter.pk)
+    if request.method == "POST":
+        purge = request.POST.get("files") == "purge"
+        if already_closed and not purge:
+            return redirect("staff:matter", matter.pk)
+        if purge and request.POST.get("confirm", "").strip() != matter.case_reference:
+            messages.error(request, f"Type the case reference, {matter.case_reference}, to confirm that the files should be deleted.")
+        else:
+            try:
+                if already_closed:
+                    with transaction.atomic():
+                        documents.request_archive(matter, request.user, documents.State.PURGING)
+                    audit.record("case.purge_requested", "Deletion of all files requested", request=request, matter=matter)
+                else:
+                    matters.close_matter(matter, request.user, request, purge=purge)
+            except documents.WorkflowError as exc:
+                messages.error(request, str(exc))
+                return redirect("staff:matter", matter.pk)
+            messages.success(request, "The files are being deleted." if purge else "Case closed. Its files are being zipped into one archive.")
+            return redirect("staff:matter", matter.pk)
+    return render(request, "staff/close.html", {
+        **matter_context(matter, "documents"), "already_closed": already_closed, "waiting": documents.waiting_for_review(matter),
+        "unsent": documents.unsent_decisions(matter), "saved": matter.files.filter(sync="staged").count(),
+        "file_count": matter.files.exclude(sync__in=["staged", "purged"]).count(), "purge_only": already_closed or request.GET.get("files") == "purge",
+    })
+
+
+@staff_required
+def archive_download(request, pk):
+    matter = get_matter(request, pk)
+    archive = getattr(matter, "archive", None)
+    if archive is None or not archive.can_download:
+        raise Http404
+    try:
+        blocks = get_backend().chunks(archive.cloud_path)
+        first = next(blocks, b"")  # a missing file fails here, not halfway through the download
+    except CloudError:
+        messages.error(request, "The archive cannot be reached right now. Please try again shortly.")
+        return redirect("staff:matter", matter.pk)
+    audit.record("case.archive_downloaded", "Case archive downloaded", request=request, matter=matter)
+    response = StreamingHttpResponse(chain([first], blocks), content_type="application/zip")
+    response["Content-Disposition"] = content_disposition_header(True, archive.cloud_path.rpartition("/")[2])
+    response["Content-Length"] = archive.size
+    return response
+
+
+@staff_required
 def history(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     events = Paginator(matter.audit_events.all(), 100).get_page(request.GET.get("page"))
     return render(request, "staff/history.html", {**matter_context(matter, "history"), "events": events, "emails": matter.emails.all()[:100]})
 
@@ -405,7 +515,8 @@ REASONS = ["Page is blurry", "Edges are cropped", "Document has expired", "Dated
 @staff_required
 def submission(request, pk):
     row = get_object_or_404(
-        Submission.objects.select_related("document__matter__client", "document__category", "reviewed_by"), pk=pk)
+        own(request, Submission.objects.all(), "document__matter").select_related(
+            "document__matter__client", "document__category", "reviewed_by"), pk=pk)
     matter = row.document.matter
     if request.method == "POST":
         try:
@@ -413,14 +524,16 @@ def submission(request, pk):
         except (documents.WorkflowError, IntegrityError) as exc:
             messages.error(request, str(exc))
             return redirect("staff:submission", row.pk)
-        approved = request.POST.get("decision") == "approve"
         matter.refresh_from_db()
-        if approved:
-            messages.success(request, f"{row.document.name} approved.")
+        word = "approved" if request.POST.get("decision") == "approve" else "rejected"
+        left = documents.waiting_for_review(matter)
+        if left:
+            email = f"{left} still to review. The client gets one email when you have finished."
+        elif matter.review_notice_at and matter.review_notice_at > timezone.now():
+            email = f"That was the last one. The client will get one email with all the results at {timezone.localtime(matter.review_notice_at):%H:%M}."
         else:
-            when = matter.rejection_notice_at
-            wait = f" The client will be emailed at {timezone.localtime(when):%H:%M}." if when and when > timezone.now() else " The client is being emailed now."
-            messages.success(request, f"{row.document.name} rejected.{wait}")
+            email = "That was the last one. The client is being sent one email with all the results."
+        messages.success(request, f"{row.document.name} {word}. {email}")
         following = Submission.objects.filter(
             document__matter=matter, document__is_withdrawn=False, decision=Submission.Decision.WAITING
         ).order_by("submitted_at").first()
@@ -438,12 +551,11 @@ def submission(request, pk):
 def file_response(stored, download=False):
     try:
         data, unchanged = documents.read_file(stored)
-    except (CloudError, OSError):
-        return HttpResponse("This file cannot be reached right now.", status=503, content_type="text/plain")
+    except (CloudError, OSError) as exc:
+        put_away = stored.sync in (StoredFile.Sync.ARCHIVED, StoredFile.Sync.PURGED)
+        return HttpResponse(str(exc) if put_away else "This file cannot be reached right now.", status=503, content_type="text/plain")
     response = HttpResponse(data, content_type=stored.content_type)
     name = stored.file_name or f"file.{stored.extension}"
-    from django.utils.http import content_disposition_header
-
     response["Content-Disposition"] = content_disposition_header(download, name)
     response["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
     response["X-File-Unchanged"] = "1" if unchanged else "0"
@@ -452,7 +564,7 @@ def file_response(stored, download=False):
 
 @staff_required
 def file(request, pk):
-    stored = get_object_or_404(StoredFile.objects.exclude(sync=StoredFile.Sync.STAGED), pk=pk)
+    stored = get_object_or_404(own(request, StoredFile.objects.exclude(sync=StoredFile.Sync.STAGED)), pk=pk)
     download = request.GET.get("download") == "1"
     if download:
         audit.record("files.downloaded", f"{stored.file_name} downloaded", request=request, matter=stored.matter)
@@ -463,7 +575,7 @@ def file(request, pk):
 
 @staff_required
 def form_review(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     form = getattr(matter, "questionnaire", None)
     if form is None:
         raise Http404
@@ -514,7 +626,7 @@ def _short(question, value):
 @staff_required
 def portal_link(request, pk):
     """Lets staff read the client's link out or paste it into another message."""
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     if matter.status != Matter.Status.OPEN:
         raise Http404
     audit.record("client.link_copied", "Portal link shown to staff", request=request, matter=matter)

@@ -2,6 +2,7 @@
 from django.utils import timezone
 from django.utils.formats import date_format
 
+from accounts.models import User
 from core import audit
 from core.models import FirmSettings
 from documents.models import MatterDocument, Submission
@@ -18,6 +19,8 @@ def staff_recipients(matter):
     people = [matter.responsible.email] if matter.responsible.is_active else []
     if firm.team_email:
         people.append(firm.team_email)
+    if not people:  # the person it is assigned to has left, so somebody still has to hear about it
+        people = list(User.objects.filter(is_firm_admin=True, is_active=True).values_list("email", flat=True))
     return list(dict.fromkeys(p.lower() for p in people if p))
 
 
@@ -74,33 +77,34 @@ def tell_staff_about_submissions(matter):
     waiting = matter.documents.active().filter(status=MatterDocument.Status.UNDER_REVIEW).count()
     context = {
         **client_context(matter), "items": rows, "waiting": waiting,
-        "count_label": _plural(len(rows), "document"), "review_path": f"/staff/matters/{matter.pk}/",
+        "count_label": _plural(len(rows), "document"), "review_path": f"/staff/matters/{matter.pk}/?status=under_review",
     }
     for address in staff_recipients(matter):
         queue_email("client_submitted", address, context, matter=matter)
     fresh.update(staff_told_at=timezone.now())
 
 
-def tell_client_about_rejections(matter):
-    fresh = [
-        s for s in Submission.objects.filter(
-            document__matter=matter, document__is_withdrawn=False,
-            document__status=MatterDocument.Status.REJECTED,
-            decision=Submission.Decision.REJECTED, client_told_at=None,
-        ).select_related("document")
-        if s.document.latest.pk == s.pk
-    ]
-    if not fresh or matter.status != matter.Status.OPEN:
-        return
-    first = fresh[0].document
-    label = first.name if len(fresh) == 1 else f"{first.name} and {len(fresh) - 1} more"
+def tell_client_about_decisions(matter, user=None):
+    """One email covering every decision since the last one, accepted and rejected together."""
+    from documents.services import unsent_decisions
+
+    rows = unsent_decisions(matter)
+    if not rows or matter.status != matter.Status.OPEN:
+        return None
+    rejected = [s for s in rows if s.decision == Submission.Decision.REJECTED]
+    accepted = [s for s in rows if s.decision == Submission.Decision.APPROVED]
+    parts = ([f"{len(accepted)} accepted"] if accepted else []) + ([f"{len(rejected)} to send again"] if rejected else [])
     context = {
-        **client_context(matter), "first_document": label,
-        "items": [{"name": s.document.name, "reason": s.reason, "guidance": s.document.guidance} for s in fresh],
-        "link_target": f"doc:{first.pk}" if len(fresh) == 1 else "docs",
+        **client_context(matter), "summary": ", ".join(parts),
+        "accepted": [s.document.name for s in accepted],
+        "rejected": [{"name": s.document.name, "reason": s.reason, "guidance": s.document.guidance} for s in rejected],
+        "still_needed": [d.name for d in outstanding(matter)["documents"] if d.status == MatterDocument.Status.PENDING],
+        "link_target": f"doc:{rejected[0].document_id}" if len(rejected) == 1 else "docs",
     }
-    queue_email("document_rejected", matter.client.email, context, matter=matter)
-    Submission.objects.filter(pk__in=[s.pk for s in fresh]).update(client_told_at=timezone.now())
+    row = queue_email("documents_reviewed", matter.client.email, context, matter=matter, created_by=user)
+    Submission.objects.filter(pk__in=[s.pk for s in rows]).update(client_told_at=timezone.now())
+    audit.record("client.told_results", f"Review results emailed to {matter.client.email}: {context['summary']}", user=user, matter=matter)
+    return row
 
 
 def send_reminder(matter, user=None, request=None):

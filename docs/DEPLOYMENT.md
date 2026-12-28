@@ -63,3 +63,28 @@ Once a file is in Dropbox, Dropbox is its permanent home. The server's own encry
 | File client replies automatically (module 4) | Set the three `IMAP_` lines to a mailbox used only for this |
 
 Run exactly one `beat` container. Two would send reminders twice as often.
+
+## 6. Closing a case
+
+Close matter offers two choices.
+
+**Zip and archive** puts every version of every document, the information form and any letters into one ZIP in the client's folder, with a list of what is inside. The ZIP is read back and compared with every original before the separate copies are removed. Reopening the case puts the files back.
+
+**Delete for good** can be used by an administrator, or by the person the client is assigned to. They must type the case reference. It removes the files and any ZIP. Copies remain in the server's nightly backups until those expire (14 days by default), and Dropbox keeps deleted files for a period set by the plan.
+
+Cases that were closed before this feature existed show a "Zip and archive them now" button.
+
+## 7. Upgrading an installation from before 26 December 2026
+
+Take a backup, then upgrade as usual. The first start changes these things once:
+
+- **Document lists.** Child's Passport moves to Proof of Identity and is added to the ILR and citizenship groups as optional. Council Tax Bill, Utility Bill and GP or NHS Letter are archived and replaced by Proof of Address - Document 1 and 2. Qualifications and English becomes Certificates. Anything the firm renamed or added is left alone, and all of it can be edited in Settings.
+- **File names.** New files use the new rule, unless the firm had already written its own. Existing files are not renamed.
+- **Cases under way** keep the documents and wording their clients were sent. Use Change what we need to move one to the new list.
+- **Files a client had added but not sent** are kept and now show as saved.
+
+## 8. Upgrading to the 27 December 2026 version
+
+The first start assigns every existing client to the person responsible for their newest matter, and brings their other matters into line. From then on Solicitors and Consultants see only their own clients, and Legal Assistants see none. **Before upgrading, make sure at least one account is an administrator** (Settings > Staff accounts). To move a client, an administrator opens the client and changes Assigned to.
+
+When someone leaves, an administrator should close their account and reassign their clients. Until then, alerts about those clients go to the administrators.

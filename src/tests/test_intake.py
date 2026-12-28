@@ -92,7 +92,7 @@ def test_submission_locks_the_form_and_files_a_pdf(form, commit, tmp_path):
     form.refresh_from_db()
     assert form.status == "submitted" and docket.file.sync == "synced"
     path = tmp_path / "dropbox-demo" / docket.file.cloud_path.lstrip("/")
-    assert path.parent.name == "Client Information Form" and path.name.startswith("CL-00001_Client-Information-Form_") and path.name.endswith("_v1.pdf")
+    assert path.parent.name == "Client Information Form" and path.name == f"IMM-1_Priya-Sharma_Client-Information-Form_v1_{timezone.localdate():%Y%m%d}.pdf"
     with pikepdf.open(path) as document:
         assert len(document.pages) >= 3
     with pytest.raises(services.NotEditable):

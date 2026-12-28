@@ -199,6 +199,7 @@ MAX_UPLOAD_BYTES = 5_000_000
 MAX_FILES_PER_SUBMISSION = env_int("MAX_FILES_PER_SUBMISSION", 30)
 MAX_PDF_PAGES = env_int("MAX_PDF_PAGES", 300)
 LOCAL_COPY_DAYS = env_int("LOCAL_COPY_DAYS", 30)
+# Files a client saved but never submitted are kept while the case is open, then this long after it closes.
 STAGED_UPLOAD_DAYS = env_int("STAGED_UPLOAD_DAYS", 14)
 # Uploads are held in memory only: identity documents never reach /tmp unencrypted.
 FILE_UPLOAD_HANDLERS = ["core.uploads.BoundedMemoryUploadHandler"]
@@ -254,6 +255,7 @@ CELERY_BEAT_SCHEDULE = {
     "send-due-notices": {"task": "notifications.tasks.send_due_notices", "schedule": 60.0},
     "retry-queued-emails": {"task": "notifications.tasks.retry_queued_emails", "schedule": 120.0},
     "sync-pending-files": {"task": "cloud.tasks.sync_pending", "schedule": 120.0},
+    "case-archives": {"task": "documents.tasks.process_archives", "schedule": 120.0},
     "client-reminders": {"task": "clients.tasks.send_due_reminders", "schedule": crontab(minute="*/10")},
     "build-missing-dockets": {"task": "intake.tasks.build_missing_dockets", "schedule": 300.0},
     "housekeeping": {"task": "core.tasks.housekeeping", "schedule": crontab(hour=3, minute=20)},

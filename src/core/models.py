@@ -40,7 +40,8 @@ class FirmSettings(models.Model):
     team_email = models.EmailField(
         "Team mailbox",
         blank=True,
-        help_text="Also receives client submission alerts. Leave blank to alert only the person responsible for the matter.",
+        help_text="Also receives client submission alerts for every client, so whoever reads this mailbox sees all client names. "
+                  "Leave blank to alert only the person each client is assigned to.",
     )
 
     sla_days = models.PositiveSmallIntegerField(
@@ -60,13 +61,9 @@ class FirmSettings(models.Model):
     )
     reminder_weekends = models.BooleanField("Send reminders at weekends", default=False)
 
-    submission_notice_minutes = models.PositiveSmallIntegerField(
-        "Group client uploads into one alert for (minutes)", default=10, validators=[MaxValueValidator(240)],
-        help_text="0 sends an email to the legal team for every document.",
-    )
-    rejection_notice_minutes = models.PositiveSmallIntegerField(
-        "Group rejections into one email for (minutes)", default=5, validators=[MaxValueValidator(240)],
-        help_text="0 emails the client the moment a document is rejected. A short delay also leaves time to undo a slip.",
+    review_notice_minutes = models.PositiveSmallIntegerField(
+        "Minutes to wait before emailing review results to the client", default=5, validators=[MaxValueValidator(240)],
+        help_text="The client gets one email, once nothing on the case is left to review. The wait leaves time to undo a slip.",
     )
 
     client_folder_template = models.CharField(
@@ -74,11 +71,11 @@ class FirmSettings(models.Model):
     )
     matter_folder_template = models.CharField("Matter sub-folder", max_length=200, default="{case_ref}")
     file_name_template = models.CharField(
-        "Document file name", max_length=200, default="{client_id}_{document_type}_{date}_v{version}"
+        "Document file name", max_length=200, default="{case_ref}_{client_name}_{doc_id}-{document_type}_v{version}_{date}"
     )
     docket_folder = models.CharField("Information form sub-folder", max_length=100, default="Client Information Form")
     docket_name_template = models.CharField(
-        "Information form file name", max_length=200, default="{client_id}_Client-Information-Form_{date}_v{version}"
+        "Information form file name", max_length=200, default="{case_ref}_{client_name}_Client-Information-Form_v{version}_{date}"
     )
 
     file_review_months = models.PositiveSmallIntegerField(

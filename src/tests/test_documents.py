@@ -2,6 +2,7 @@ import pytest
 from django.core import mail
 from django.db import connection, transaction
 from django.db.utils import ProgrammingError
+from django.utils import timezone
 
 from cloud.backends import CloudError, FolderBackend
 from cloud.tasks import sync_file, sync_pending
@@ -10,7 +11,7 @@ from documents import localstore, naming
 from documents import services as documents
 from documents.models import DocumentType, MatterDocument, StoredFile, Submission
 
-from .conftest import jpeg, pdf
+from .conftest import jpeg, pdf, submit
 
 
 def passport(matter):
@@ -21,7 +22,7 @@ def send(document, commit, *files):
     with commit():
         for data, name in files or [(jpeg(), "image_123.jpg")]:
             documents.stage_file(document, data, name)
-        return documents.submit_document(document, "priya@example.com")
+        return submit(document)
 
 
 def cloud_files(tmp_path):
@@ -39,7 +40,8 @@ def test_new_matter_gets_its_folder_tree(matter, tmp_path):
 def test_upload_is_renamed_and_filed(matter, commit, tmp_path):
     submission = send(passport(matter), commit)
     stored = submission.files.get()
-    assert stored.file_name.startswith("CL-00001_Passport-Main-Applicant_20") and stored.file_name.endswith("_v1.jpg")
+    # Case id, client name, document id, version, date of upload.
+    assert stored.file_name == f"IMM-1_Priya-Sharma_{passport(matter).doc_id}-Passport-Main-Applicant_v1_{timezone.localdate():%Y%m%d}.jpg"
     assert stored.sync == "synced" and stored.original_name == "image_123.jpg"
     assert cloud_files(tmp_path) == [f"Clients/CL-00001_Priya-Sharma/IMM-1/Proof of Identity/{stored.file_name}"]
     assert passport(matter).status == "under_review"
@@ -47,8 +49,8 @@ def test_upload_is_renamed_and_filed(matter, commit, tmp_path):
 
 def test_several_pages_are_one_version(matter, commit):
     submission = send(passport(matter), commit, (jpeg(seed=1), "a.jpg"), (jpeg(seed=2), "b.jpg"), (pdf(2), "c.pdf"))
-    names = [f.file_name.split("_v1")[1] for f in submission.files.all()]
-    assert names == ["_p1of3.jpg", "_p2of3.jpg", "_p3of3.pdf"]
+    names = [f.file_name.rsplit("_", 1)[1] for f in submission.files.all()]
+    assert names == ["p1of3.jpg", "p2of3.jpg", "p3of3.pdf"]
 
 
 def test_reupload_archives_the_earlier_version(matter, commit, solicitor, tmp_path):
@@ -60,7 +62,7 @@ def test_reupload_archives_the_earlier_version(matter, commit, solicitor, tmp_pa
     assert second.version == 2
     files = cloud_files(tmp_path)
     assert len(files) == 2
-    assert any("/Archive/" in f and f.endswith("_v1.jpg") for f in files) and any("/Archive/" not in f and f.endswith("_v2.jpg") for f in files)
+    assert any("/Archive/" in f and "_v1_" in f for f in files) and any("/Archive/" not in f and "_v2_" in f for f in files)
     first.refresh_from_db()
     assert first.decision == "rejected" and first.reason == "Page 2 is blurry", "history is kept"
 
@@ -199,7 +201,7 @@ def test_naming_rules_are_configurable(matter, commit):
 
 
 @pytest.mark.parametrize("field, value, message", [
-    ("file_name_template", "{client_id}_{date}", "must contain"), ("file_name_template", "{document_type}_{version}_{secret}", "Unknown token"),
+    ("file_name_template", "{client_id}_{date}", "must contain"), ("file_name_template", "{case_ref}_{version}", "{doc_id} or {document_type}"), ("file_name_template", "{document_type}_{version}_{secret}", "Unknown token"),
     ("file_name_template", "{document_type}_{version", "curly brackets"), ("file_name_template", "{version.__class__}{document_type}", "Unknown token"),
     ("client_folder_template", "/Clients/{client_name}", "must contain"), ("file_name_template", "a/{document_type}{version}", "cannot contain /")])
 def test_bad_naming_rules_are_refused(field, value, message, reference):
@@ -221,7 +223,77 @@ def test_client_upload_through_the_browser(matter, client_browser, commit):
     assert browser.post(base + "upload/", {"file": SimpleUploadedFile("virus.exe", b"MZ" + b"0" * 500)}).status_code == 422
     big = browser.post(base + "upload/", {"file": SimpleUploadedFile("big.jpg", b"\xff\xd8\xff" + b"0" * 5_100_000)})
     assert big.status_code == 413 and "5 MB" in big.json()["error"]
+    before = len(mail.outbox)
     with commit():
-        assert browser.post(base + "submit/", {"note": "Both pages"}).status_code == 302
+        assert browser.post(base + "save/", {"note": "Both pages"}).url == f"/portal/matters/{matter.pk}/documents/"
+    assert len(mail.outbox) == before and not Submission.objects.exists(), "saving sends nothing"
+    page = browser.get(f"/portal/matters/{matter.pk}/documents/").content.decode()
+    assert "scan.pdf" in page and "Your note: Both pages" in page and "Submit 1 document to" in page
+    with commit():
+        browser.post(f"/portal/matters/{matter.pk}/documents/submit/")
     assert Submission.objects.get().note == "Both pages"
     assert any("has sent 1 document" in m.subject for m in mail.outbox)
+
+
+def test_client_cannot_open_a_document_after_submitting_it(matter, client_browser, staff_browser, solicitor, commit):
+    browser = client_browser("priya@example.com")
+    stored = documents.stage_file(passport(matter), jpeg(), "my-passport.jpg")
+    listing, one = f"/portal/matters/{matter.pk}/documents/", f"/portal/matters/{matter.pk}/documents/{passport(matter).pk}/"
+    assert browser.get(f"/portal/files/{stored.pk}/").status_code == 200, "their own saved file, before submitting"
+    assert "my-passport.jpg" in browser.get(listing).content.decode()
+    with commit():
+        browser.post(f"{listing}submit/")
+    for suffix in ("", "?download=1"):
+        assert browser.get(f"/portal/files/{stored.pk}/{suffix}").status_code == 404
+    for page in (browser.get(listing).content.decode(), browser.get(one).content.decode()):
+        assert "my-passport.jpg" not in page and str(stored.pk) not in page
+        assert "Under review" in page, "they still see where it has got to"
+    assert staff_browser(solicitor).get(f"/staff/files/{stored.pk}/").status_code == 200
+    # Rejected: they see why and can send another, but not the old file.
+    with commit():
+        documents.review(Submission.objects.get(), solicitor, False, "Page 2 is blurry")
+    page = browser.get(one).content.decode()
+    assert "Page 2 is blurry" in page and "Choose a file" in page and "my-passport.jpg" not in page
+    assert browser.get(f"/portal/files/{stored.pk}/").status_code == 404
+
+
+def test_document_numbers_are_never_reused(matter):
+    before = {d.number for d in matter.documents.all()}
+    assert before == set(range(1, matter.documents.count() + 1))
+    category = passport(matter).category
+    documents.set_requirements(matter, {}, [{"name": "One", "category": category}])
+    documents.set_requirements(matter, {}, [{"name": "Two", "category": category}])
+    assert matter.documents.get(name="Two").number > matter.documents.get(name="One").number
+
+
+def test_file_name_carries_the_day_it_was_uploaded(matter, commit):
+    from datetime import timedelta
+
+    stored = documents.stage_file(passport(matter), jpeg(), "x.jpg")
+    earlier = timezone.now() - timedelta(days=9)
+    StoredFile.objects.filter(pk=stored.pk).update(created_at=earlier)
+    with commit():
+        submit(passport(matter))
+    stored.refresh_from_db()
+    assert stored.file_name.endswith(f"_v1_{timezone.localdate(earlier):%Y%m%d}.jpg")
+
+
+def test_long_names_keep_their_version_and_date(make_matter, commit):
+    matter = make_matter("R" * 60, first="Maximiliana-Alexandrina " * 4)
+    documents.set_requirements(matter, {}, [{"name": "A very long document name " * 4, "category": passport(matter).category}])
+    name = send(matter.documents.get(document_type=None), commit).files.get().file_name
+    assert "_v1_20" in name and len(name) < 230
+
+
+def test_saved_files_wait_as_long_as_the_case_is_open(matter, solicitor, settings):
+    from datetime import timedelta
+
+    from clients.models import Matter
+
+    stored = documents.stage_file(passport(matter), jpeg(), "x.jpg")
+    StoredFile.objects.filter(pk=stored.pk).update(created_at=timezone.now() - timedelta(days=300))
+    documents.purge_stale_staged()
+    assert StoredFile.objects.filter(pk=stored.pk).exists()
+    Matter.objects.update(status="closed", closed_at=timezone.now() - timedelta(days=settings.STAGED_UPLOAD_DAYS + 1))
+    documents.purge_stale_staged()
+    assert not StoredFile.objects.filter(pk=stored.pk).exists()

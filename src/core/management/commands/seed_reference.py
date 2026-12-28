@@ -1,7 +1,8 @@
 """Starting categories, document types, groups, visa routes and letters.
 
 Runs on every start but only fills empty tables, so it never undoes changes made
-in Settings.
+in Settings. Once the portal is in use, change the lists in Settings, not here:
+edits to this file only reach new installations.
 """
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -25,18 +26,29 @@ ROUTES = [
     ("visitor", "Visitor", ["family.kids", "character"], {"travel_years": 10}),
 ]
 
+ACCEPTED_ADDRESS = """- Council tax bill for this year
+- Gas, electricity, water, landline or broadband bill from the last 3 months
+- Bank or building society statement from the last 3 months
+- Letter from HMRC, DWP, the NHS or your GP from the last 3 months
+- Signed tenancy agreement, or latest mortgage statement
+Mobile phone bills are not accepted."""
+
 CATEGORIES = [
     ("Proof of Identity", "Passports and other documents that show who you are.", [
         ("Passport - Main Applicant", "Passport-Main-Applicant", True, "Photograph the photo page and every page with a stamp or visa. All four corners must be visible."),
         ("Passport - Partner", "Passport-Partner", True, "The photo page of your partner's current passport."),
         ("Previous Passports", "Previous-Passports", False, "Any expired passports covering the last 10 years. Include pages with stamps or visas."),
+        ("Child's Passport", "Child-Passport", False, "The photo page for each child."),
         ("Birth Certificate", "Birth-Certificate", False, "The full version showing your parents' names. Add a certified translation if it is not in English or Welsh."),
         ("Name Change Document", "Name-Change", False, "Deed poll, marriage certificate or other proof if you have used another name."),
     ]),
-    ("Proof of Address", "Recent letters or bills showing where you live.", [
-        ("Council Tax Bill", "Council-Tax-Bill", True, "The bill for the current year, showing your name and address."),
-        ("Utility Bill", "Utility-Bill", False, "Gas, electricity, water or broadband, dated within the last 3 months. Mobile phone bills are not accepted."),
-        ("GP or NHS Letter", "GP-NHS-Letter", False, "Any letter from your GP or a hospital with your name, address and a date."),
+    ("Proof of Address",
+     "Two documents from different organisations, each showing your name and current address. For example: council tax bill, "
+     "utility bill, bank statement, NHS or government letter, tenancy agreement or mortgage statement.", [
+        ("Proof of Address - Document 1", "Proof-of-Address-1", True,
+         "Send one of these. It must show your full name and current address.\n" + ACCEPTED_ADDRESS),
+        ("Proof of Address - Document 2", "Proof-of-Address-2", True,
+         "Send a second document from this list, from a different organisation to document 1.\n" + ACCEPTED_ADDRESS),
     ]),
     ("Financial Records", "Payslips, bank statements and tax papers.", [
         ("6 Months Bank Statements", "Bank-Statements-6-Months", True, "Every page for the last 6 full months. Salary payments must be visible. If the PDF has a password, save an unlocked copy first."),
@@ -71,13 +83,12 @@ CATEGORIES = [
         ("Absence Record", "Absence-Record", False, "Travel bookings or a list of trips if passport stamps are missing."),
         ("Travel Itinerary", "Travel-Itinerary", False, "Flight reservations and where you will stay. Do not pay for flights until your visa is granted."),
     ]),
-    ("Qualifications and English", "Certificates and test results.", [
+    ("Certificates", "English, Life in the UK and degree certificates.", [
         ("English Language Certificate", "English-Certificate", True, "Your SELT result, or a degree certificate with proof it was taught in English."),
         ("Life in the UK Test", "Life-in-the-UK", True, "The pass notification letter with your reference number."),
         ("Degree Certificate", "Degree-Certificate", False, "The certificate and transcript. Add a translation if they are not in English."),
     ]),
     ("Children and Dependants", "Documents for each child in the application.", [
-        ("Child's Passport", "Child-Passport", False, "The photo page for each child."),
         ("Child's Birth Certificate", "Child-Birth-Certificate", False, "The full certificate showing both parents' names."),
         ("School Letter", "School-Letter", False, "Confirms the child's name, address and attendance, dated within 28 days."),
         ("Consent from Other Parent", "Parental-Consent", False, "A signed letter with a copy of the other parent's passport."),
@@ -91,24 +102,24 @@ CATEGORIES = [
 
 GROUPS = [
     ("Immigration - Spouse Visa", "spouse", [
-        "Passport - Main Applicant", "Passport - Partner", "Council Tax Bill", "6 Months Bank Statements", "6 Months Payslips",
+        "Passport - Main Applicant", "Passport - Partner", "Proof of Address - Document 1", "Proof of Address - Document 2", "6 Months Bank Statements", "6 Months Payslips",
         "Employer Letter", "Tenancy Agreement or Mortgage Statement", "Marriage Certificate", "Proof of Living Together",
         "English Language Certificate", "?Divorce Certificate", "?Photos Together", "?BRP or eVisa Share Code"]),
     ("Immigration - Skilled Worker", "skilled_worker", [
         "Passport - Main Applicant", "Certificate of Sponsorship", "English Language Certificate", "6 Months Bank Statements",
         "?Employment Contract", "?Degree Certificate", "?BRP or eVisa Share Code"]),
     ("Immigration - ILR / Settlement", "ilr", [
-        "Passport - Main Applicant", "?Previous Passports", "BRP or eVisa Share Code", "Life in the UK Test", "English Language Certificate",
-        "Employer Letter", "6 Months Payslips", "6 Months Bank Statements", "Council Tax Bill", "?Absence Record"]),
+        "Passport - Main Applicant", "?Child's Passport", "?Previous Passports", "BRP or eVisa Share Code", "Life in the UK Test", "English Language Certificate",
+        "Employer Letter", "6 Months Payslips", "6 Months Bank Statements", "Proof of Address - Document 1", "Proof of Address - Document 2", "?Absence Record"]),
     ("Immigration - British Citizenship", "citizenship", [
-        "Passport - Main Applicant", "?Previous Passports", "BRP or eVisa Share Code", "Life in the UK Test", "English Language Certificate",
-        "Council Tax Bill", "?Marriage Certificate", "?P60"]),
+        "Passport - Main Applicant", "?Child's Passport", "?Previous Passports", "BRP or eVisa Share Code", "Life in the UK Test", "English Language Certificate",
+        "Proof of Address - Document 1", "Proof of Address - Document 2", "?Marriage Certificate", "?P60"]),
     ("Immigration - Student / Graduate", "student", [
         "Passport - Main Applicant", "CAS Statement", "6 Months Bank Statements", "English Language Certificate", "?Degree Certificate"]),
     ("Immigration - Visitor", "visitor", [
         "Passport - Main Applicant", "6 Months Bank Statements", "?Leave Letter from Employer", "Travel Itinerary"]),
     ("Family - Matrimonial / Divorce", None, [
-        "Passport - Main Applicant", "Marriage Certificate", "Council Tax Bill", "Form E Financial Statement", "6 Months Bank Statements",
+        "Passport - Main Applicant", "Marriage Certificate", "Proof of Address - Document 1", "Proof of Address - Document 2", "Form E Financial Statement", "6 Months Bank Statements",
         "6 Months Payslips", "Property Title and Valuation", "?Pension Valuation", "?Prenuptial or Separation Agreement", "?Court Orders",
         "?Child's Birth Certificate"]),
 ]

@@ -102,6 +102,24 @@ def test_links_can_be_cancelled(matter, staff_browser, solicitor):
     assert Browser().get(make_portal_link(type(matter).objects.get(pk=matter.pk)).removeprefix("http://testserver")).status_code == 200
 
 
+def test_each_case_has_its_own_link(make_matter, commit):
+    """The link in an email opens one client's case and nobody else's."""
+    priya, daniel = make_matter("IMM-1"), make_matter("IMM-2", email="daniel@example.com", first="Daniel")
+    second_case = make_matter("IMM-3")
+    links = [make_portal_link(m).removeprefix("http://testserver") for m in (priya, daniel, second_case)]
+    assert len(set(links)) == 3
+    browser = Browser()
+    with commit():
+        browser.post(links[1])
+    code_for_daniel = last_code("daniel@example.com")
+    assert browser.post("/portal/code/", {"code": code_for_daniel}).url == f"/portal/matters/{daniel.pk}/"
+    assert browser.get(f"/portal/matters/{priya.pk}/documents/").status_code == 404
+    # Priya's link in Daniel's browser asks for a code that only goes to Priya.
+    with commit():
+        browser.post(links[0])
+    assert last_code("priya@example.com") != code_for_daniel
+
+
 def test_tampered_link_is_refused(matter):
     link = make_portal_link(matter).removeprefix("http://testserver")
     assert Browser().get(link[:-3] + "xx/").status_code == 410
@@ -170,7 +188,7 @@ def test_changing_the_email_ends_old_access(matter, client_browser, staff_browse
     browser = client_browser("priya@example.com")
     link = make_portal_link(matter).removeprefix("http://testserver")
     staff_browser(solicitor).post(f"/staff/clients/{matter.client_id}/", {
-        "form": "details", "first_name": "Priya", "last_name": "Sharma", "email": "new@example.com", "phone": "07700900201"})
+        "form": "details", "first_name": "Priya", "last_name": "Sharma", "email": "new@example.com", "phone": "07700900201", "assigned_to": solicitor.pk})
     assert browser.get(f"/portal/matters/{matter.pk}/documents/").status_code == 404
     assert Browser().get(link).status_code == 410
 

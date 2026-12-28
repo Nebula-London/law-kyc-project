@@ -35,7 +35,7 @@ def isolated(settings, tmp_path):
 def reference(db):
     call_command("seed_reference", verbosity=0)
     firm = FirmSettings.load()
-    firm.submission_notice_minutes = firm.rejection_notice_minutes = 0
+    firm.review_notice_minutes = 0
     firm.save()
     return firm
 
@@ -53,13 +53,20 @@ def assistant(reference):
         "tom", "tom@firm.example", "correct horse battery", first_name="Tom", last_name="Bennett", mobile="+447700900103")
 
 
+def staff_member(username, role="solicitor", **extra):
+    number = 200 + User.objects.count()
+    return User.objects.create_user(
+        username, f"{username}@firm.example", "correct horse battery", first_name=username.title(), last_name="Example", role=role,
+        mobile=f"+447700900{number}", **extra)
+
+
 @pytest.fixture
 def make_matter(solicitor, django_capture_on_commit_callbacks):
-    def build(reference_number="IMM-1", group="Immigration - Spouse Visa", email="priya@example.com", first="Priya", invite=True):
+    def build(reference_number="IMM-1", group="Immigration - Spouse Visa", email="priya@example.com", first="Priya", invite=True, owner=None):
         with django_capture_on_commit_callbacks(execute=True):
             source = DocumentGroup.objects.get(name=group)
-            client = matters.register_client(first_name=first, last_name="Sharma", email=email, phone="07700900201", user=solicitor)
-            matter = matters.open_matter(client=client, case_reference=reference_number, title=group, responsible=solicitor, user=solicitor)
+            client = matters.register_client(first_name=first, last_name="Sharma", email=email, phone="07700900201", user=owner or solicitor)
+            matter = matters.open_matter(client=client, case_reference=reference_number, title=group, user=owner or solicitor)
             documents.set_requirements(matter, {
                 i.document_type: {"mandatory": i.is_mandatory, "guidance": i.document_type.guidance} for i in source.items.all()})
             if source.route:
@@ -101,6 +108,13 @@ def pdf(pages=1, prepare=None, **save):
     out = BytesIO()
     document.save(out, **save)
     return out.getvalue()
+
+
+def submit(document, email="priya@example.com"):
+    """Submits everything saved on the case and returns this document's part of it."""
+    from documents.services import submit_all
+
+    return next(s for s in submit_all(document.matter, email) if s.document_id == document.pk)
 
 
 def last_code(to=None):

@@ -2,7 +2,7 @@ Dear {{ first_name|safe }},
 
 We are still waiting for {{ outstanding_label }} before we can carry on with your case.
 {% for d in documents %}
-- {{ d.name|safe }}{% if d.rejected %}: please send again. {{ d.reason|safe }}{% elif d.unsent %}: you have added files but not pressed Send{% endif %}{% endfor %}
+- {{ d.name|safe }}{% if d.rejected %}: please send again. {{ d.reason|safe }}{% elif d.unsent %}: you have saved files but not pressed Submit{% endif %}{% endfor %}
 {% if form_progress is not None %}
 Your information form is {{ form_progress }}% done. Everything you typed has been saved.
 {% endif %}

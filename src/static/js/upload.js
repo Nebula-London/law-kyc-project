@@ -20,10 +20,9 @@ function start() {
 
   const ready = () => $$("li[data-id]", tray).length;
   const refresh = () => {
-    const count = ready();
-    sender.hidden = count === 0;
-    $("[data-total]", root).textContent = count === 1 ? "1 file" : `${count} files`;
-    $("button.big", sender).disabled = busy > 0;
+    const button = $("button.big", sender);
+    button.disabled = busy > 0;
+    button.textContent = busy > 0 ? "Uploading…" : "Save";
   };
   refresh();
 
@@ -75,7 +74,11 @@ function start() {
       fail(item, file.name, error.message);
       return;
     }
-    await transfer(prepared, item, label);
+    await transfer(prepared[0], item, label);
+    for (const part of prepared.slice(1)) {
+      const next = row(part.name);
+      await transfer(part, next, $(".name", next));
+    }
   }
 
   async function transfer(prepared, item, label) {

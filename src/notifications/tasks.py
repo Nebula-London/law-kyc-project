@@ -48,11 +48,11 @@ def retry_queued_emails():
 
 @shared_task
 def send_due_notices():
-    """Sends the grouped alerts: uploads to the legal team, rejections to the client."""
+    """Sends the two round-up emails: what a client submitted, and what was decided about it."""
     from . import notices
 
     now = timezone.now()
-    due = Matter.objects.filter(Q(submission_notice_at__lte=now) | Q(rejection_notice_at__lte=now))
+    due = Matter.objects.filter(Q(submission_notice_at__lte=now) | Q(review_notice_at__lte=now))
     for pk in due.values_list("pk", flat=True):
         with transaction.atomic():
             matter = Matter.objects.select_for_update(skip_locked=True, of=("self",)).select_related(
@@ -63,7 +63,7 @@ def send_due_notices():
             if matter.submission_notice_at and matter.submission_notice_at <= now:
                 notices.tell_staff_about_submissions(matter)
                 matter.submission_notice_at = None
-            if matter.rejection_notice_at and matter.rejection_notice_at <= now:
-                notices.tell_client_about_rejections(matter)
-                matter.rejection_notice_at = None
-            matter.save(update_fields=["submission_notice_at", "rejection_notice_at"])
+            if matter.review_notice_at and matter.review_notice_at <= now:
+                notices.tell_client_about_decisions(matter)
+                matter.review_notice_at = None
+            matter.save(update_fields=["submission_notice_at", "review_notice_at"])

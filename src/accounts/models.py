@@ -32,7 +32,8 @@ class User(AbstractUser):
     email = models.EmailField(unique=True)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.LEGAL_ASSISTANT)
     is_firm_admin = models.BooleanField(
-        "Administrator", default=False, help_text="Can change settings, document groups and staff accounts."
+        "Administrator", default=False,
+        help_text="Sees every client and matter, and can change settings, document groups and staff accounts.",
     )
     mobile = models.CharField(
         max_length=20, blank=True, help_text="Sign-in codes are sent here by text message."
@@ -45,6 +46,12 @@ class User(AbstractUser):
     @property
     def display_name(self):
         return self.get_full_name() or self.username
+
+    @property
+    def can_have_clients(self):
+        """Solicitors and Consultants work with the clients assigned to them. Legal
+        Assistants have no access to clients until the firm decides what they should do."""
+        return self.is_firm_admin or self.role in (self.Role.SOLICITOR, self.Role.CONSULTANT)
 
     @property
     def masked_mobile(self):

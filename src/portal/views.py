@@ -130,6 +130,7 @@ def context_for(request, matter, tab):
         "docs_done": sum(d.status in (Doc.UNDER_REVIEW, Doc.APPROVED) for d in docs if d.is_mandatory),
         "docs_total": sum(d.is_mandatory for d in docs),
         "docs_action": sum(d.status == Doc.REJECTED for d in docs),
+        "docs_saved": len(documents.saved_documents(matter)),
         "letters_waiting": sum(x.status == "sent" and x.needs_acceptance for x in letters),
         "several": own_matters(request).count() > 1,
     }
@@ -152,12 +153,15 @@ def document_list(request, pk):
     request.passive = request.headers.get("X-Live") == "1"
     matter = own_matter(request, pk)
     context = context_for(request, matter, "documents")
-    grouped = {}
+    grouped, uploaded = {}, []
     for document in context["docs"]:
         document.last = document.latest
-        document.unsent = document.files.filter(sync=StoredFile.Sync.STAGED).count()
+        document.saved = list(document.files.filter(sync=StoredFile.Sync.STAGED)) if document.can_upload else []
         grouped.setdefault(document.category, []).append(document)
-    return render(request, "portal/documents.html", {**context, "grouped": grouped})
+        if document.saved:
+            uploaded.append(document)
+    still_needed = sum(d.is_mandatory and d.status in (Doc.PENDING, Doc.REJECTED) and not d.saved for d in context["docs"])
+    return render(request, "portal/documents.html", {**context, "grouped": grouped, "uploaded": uploaded, "still_needed": still_needed})
 
 
 def _own_document(request, pk, doc):
@@ -171,7 +175,7 @@ def document(request, pk, doc):
     return render(request, "portal/document.html", {
         **context_for(request, matter, "documents"), "document": row,
         "tray": row.files.filter(sync=StoredFile.Sync.STAGED), "last": row.latest,
-        "earlier": row.submissions.prefetch_related("files"), "max_files": settings.MAX_FILES_PER_SUBMISSION,
+        "max_files": settings.MAX_FILES_PER_SUBMISSION,
     })
 
 
@@ -214,23 +218,38 @@ def remove_file(request, pk, doc, file):
 
 @client_required
 @require_POST
-def submit(request, pk, doc):
+def save_document(request, pk, doc):
+    """The Save button. Files are already stored as they are added, so this keeps the note and goes back to the list."""
     matter, row = _own_document(request, pk, doc)
+    if row.can_upload:
+        documents.save_note(row, request.POST.get("note", ""))
+    count = row.files.filter(sync=StoredFile.Sync.STAGED).count()
+    if count:
+        messages.success(request, f"{row.name} saved. Nothing has been sent to us yet. Add more now or come back later, then press Submit once.")
+    return redirect("portal:documents", matter.pk)
+
+
+@client_required
+@require_POST
+def submit(request, pk):
+    """One Submit for everything the client has saved on this case."""
+    matter = own_matter(request, pk)
     try:
-        documents.submit_document(row, request.portal_email, request.POST.get("note", "").strip(), request)
+        sent = documents.submit_all(matter, request.portal_email, request)
     except documents.WorkflowError as exc:
         messages.error(request, str(exc))
-        return redirect("portal:document", matter.pk, row.pk)
-    messages.success(request, f"{row.name} sent. We will email you if anything needs changing.")
+    else:
+        messages.success(request, f"{len(sent)} document{'s' if len(sent) != 1 else ''} submitted. We will check everything and send you one email with the results.")
     return redirect("portal:documents", matter.pk)
 
 
 @client_required
 def file(request, pk):
     stored = get_object_or_404(StoredFile, pk=pk, matter__in=own_matters(request))
-    # Clients see what they sent, their own form, and letters addressed to them. Never internal papers.
+    # Clients can open files they have saved but not submitted, their own form, and letters addressed to
+    # them. Once a document is submitted only the firm can open it. Internal papers are never shown.
     letter = getattr(stored, "letter", None)
-    allowed = stored.document_id is not None or hasattr(stored, "docket") or (letter and letter.status != "draft" and enabled(3))
+    allowed = stored.sync == StoredFile.Sync.STAGED or hasattr(stored, "docket") or (letter and letter.status != "draft" and enabled(3))
     if not allowed:
         raise Http404
     return file_response(stored, request.GET.get("download") == "1")

@@ -16,7 +16,7 @@ class NotReady(Exception):
 
 
 @transaction.atomic
-def open_matter(*, client, case_reference, title, responsible, user, request=None):
+def open_matter(*, client, case_reference, title, user, request=None):
     """Creates the matter and starts building its Dropbox folder straight away."""
     from cloud.tasks import provision_folders
 
@@ -24,7 +24,7 @@ def open_matter(*, client, case_reference, title, responsible, user, request=Non
     if not client.folder:
         client.folder = naming.client_folder(client, firm)
         client.save(update_fields=["folder"])
-    matter = Matter(client=client, case_reference=case_reference.strip(), title=title, responsible=responsible,
+    matter = Matter(client=client, case_reference=case_reference.strip(), title=title, responsible=client.assigned_to or user,
                     auto_reminders=firm.reminders_enabled)
     matter.folder = naming.matter_folder(matter, firm)
     matter.save()
@@ -35,9 +35,24 @@ def open_matter(*, client, case_reference, title, responsible, user, request=Non
 
 
 @transaction.atomic
-def register_client(*, first_name, last_name, email, phone, user):
+def register_client(*, first_name, last_name, email, phone, user, assigned_to=None):
+    """The client belongs to whoever creates it, unless an administrator says otherwise."""
     return Client.objects.create(first_name=first_name.strip(), last_name=last_name.strip(), email=email, phone=phone,
-                                 created_by=user)
+                                 created_by=user, assigned_to=assigned_to or user)
+
+
+@transaction.atomic
+def assign_client(client, to, user, request=None):
+    """Moves a client, with all their matters, to someone else. The previous person loses sight of them at once."""
+    before = client.assigned_to
+    if before == to:
+        return
+    client.assigned_to = to
+    client.save(update_fields=["assigned_to"])
+    client.matters.update(responsible=to)
+    for matter in client.matters.all():
+        audit.record("client.assigned", f"{client.full_name} moved from {before.username if before else 'nobody'} to {to.username}",
+                     request=request, user=user, matter=matter)
 
 
 @transaction.atomic
@@ -70,16 +85,30 @@ def send_invitation(matter, user, request=None):
 
 
 @transaction.atomic
-def close_matter(matter, user, request=None):
+def close_matter(matter, user, request=None, purge=False):
+    """Closing always deals with the files: they become one ZIP, or they are deleted."""
+    from documents.services import State, request_archive
+
+    if matter.files.exists():
+        request_archive(matter, user, State.PURGING if purge else State.ZIPPING)
     matter.status = Matter.Status.CLOSED
     matter.closed_at = timezone.now()
-    matter.next_reminder_at = matter.submission_notice_at = matter.rejection_notice_at = None
+    matter.next_reminder_at = matter.submission_notice_at = matter.review_notice_at = None
     matter.save()
-    audit.record("matter.closed", f"Matter {matter.case_reference} closed", request=request, user=user, matter=matter)
+    audit.record("matter.closed", f"Matter {matter.case_reference} closed, files to be {'deleted' if purge else 'archived'}",
+                 request=request, user=user, matter=matter)
 
 
 @transaction.atomic
 def reopen_matter(matter, user, request=None):
+    """Puts the files back from the ZIP. Purged files cannot come back."""
+    from documents.services import State, request_archive
+
+    archive = getattr(matter, "archive", None)
+    if archive and archive.state not in (State.PURGED, State.RESTORED):
+        if archive.state == State.PURGING:
+            raise NotReady("The files on this case are being deleted. Reopen it once that has finished.")
+        request_archive(matter, user, State.RESTORING)
     matter.status = Matter.Status.OPEN if matter.invited_at else Matter.Status.DRAFT
     matter.closed_at = None
     if matter.invited_at and matter.auto_reminders:

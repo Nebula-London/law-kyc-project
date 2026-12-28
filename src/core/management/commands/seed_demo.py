@@ -13,7 +13,7 @@ from clients import services as matters
 from clients.models import Client, Matter
 from core.models import FirmSettings
 from documents import services as documents
-from documents.models import DocumentGroup, Submission
+from documents.models import DocumentGroup
 from intake import services as intake
 from intake.residence import years_before
 
@@ -91,8 +91,8 @@ class Command(BaseCommand):
             return
         firm = FirmSettings.load()
         firm.firm_address, firm.firm_phone = "1 Example Street\nLondon", "020 7946 0000"
-        # Alerts go out at once in the demo. New installations group them (10 and 5 minutes).
-        firm.submission_notice_minutes = firm.rejection_notice_minutes = 0
+        # Review results go out at once in the demo. New installations wait 5 minutes, to allow for slips.
+        firm.review_notice_minutes = 0
         firm.save()
         for username, first, last, role, is_admin, mobile, rate in STAFF:
             User.objects.create_user(
@@ -103,11 +103,14 @@ class Command(BaseCommand):
         today = timezone.localdate()
 
         priya = self.matter(alex, "Priya", "Sharma", "priya.sharma@example.com", "07700 900201", "IMM-2026-0101", "Immigration - Spouse Visa")
-        self.send(priya, "Passport - Main Applicant", approve=alex)
-        self.send(priya, "Marriage Certificate", approve=alex)
-        self.send(priya, "Council Tax Bill", reject=(alex, "Page 2 is blurry"))
-        self.send(priya, "6 Months Payslips", pages=3)
-        self.send(priya, "Employer Letter")
+        # Five documents submitted together, three of them reviewed so far.
+        for name, pages in (("Passport - Main Applicant", 1), ("Marriage Certificate", 1), ("Proof of Address - Document 1", 2),
+                            ("6 Months Payslips", 3), ("Employer Letter", 1)):
+            self.save_files(priya, name, pages)
+        sent = {s.document.name: s for s in documents.submit_all(priya, priya.client.email)}
+        documents.review(sent["Passport - Main Applicant"], alex, True)
+        documents.review(sent["Marriage Certificate"], alex, True)
+        documents.review(sent["Proof of Address - Document 1"], alex, False, "Page 2 is blurry")
         form = priya.questionnaire
         intake.save_answers(form, spouse_answers(today))
         intake.submit(form, "Priya Anjali Sharma", priya.client.email)
@@ -120,17 +123,21 @@ class Command(BaseCommand):
                 {"country": "Ghana", "from": (today - timedelta(days=500)).isoformat(), "to": (today - timedelta(days=380)).isoformat(), "purpose": "Bereavement"},
                 {"country": "Ghana", "from": (today - timedelta(days=330)).isoformat(), "to": (today - timedelta(days=250)).isoformat(), "purpose": "Visiting family"},
             ]})
-        self.send(daniel, "Passport - Main Applicant")
+        self.save_files(daniel, "Passport - Main Applicant")
+        documents.submit_all(daniel, daniel.client.email)
+        self.save_files(daniel, "Proof of Address - Document 1")  # saved for later, not submitted
         Matter.objects.filter(pk=daniel.pk).update(due_on=today - timedelta(days=3), invited_at=timezone.now() - timedelta(days=7))
 
-        self.matter(alex, "Sofia", "Rossi", "sofia.rossi@example.com", "07700 900203", "FAM-2026-0031", "Family - Matrimonial / Divorce")
+        # Created by the consultant, so only she and the administrator can see this client.
+        amara = User.objects.get(username="consultant")
+        self.matter(amara, "Sofia", "Rossi", "sofia.rossi@example.com", "07700 900203", "FAM-2026-0031", "Family - Matrimonial / Divorce")
         self.matter(alex, "Wei", "Chen", "wei.chen@example.com", "07700 900204", "IMM-2026-0103", "Immigration - Skilled Worker", invite=False)
         self.stdout.write(f"Demo data created. Staff sign-in: alex / {PASSWORD}")
 
     def matter(self, user, first, last, email, phone, reference, group_name, invite=True):
         group = DocumentGroup.objects.get(name=group_name)
         client = matters.register_client(first_name=first, last_name=last, email=email, phone=phone, user=user)
-        matter = matters.open_matter(client=client, case_reference=reference, title=group.name, responsible=user, user=user)
+        matter = matters.open_matter(client=client, case_reference=reference, title=group.name, user=user)
         documents.set_requirements(matter, {
             i.document_type: {"mandatory": i.is_mandatory, "guidance": i.document_type.guidance} for i in group.items.select_related("document_type__category")})
         if group.route:
@@ -140,15 +147,9 @@ class Command(BaseCommand):
             matters.send_invitation(matter, user)
         return matter
 
-    def send(self, matter, name, pages=1, approve=None, reject=None) -> Submission:
+    def save_files(self, matter, name, pages=1):
         document = matter.documents.get(name=name)
         for page in range(1, pages + 1):
             picture = sample_document(name, matter.client.full_name, [f"Page {page} of {pages}", f"Reference {matter.case_reference}", "", *[
                 f"Line {n}: example text for the review screen" for n in range(1, 18)]])
             documents.stage_file(document, picture, f"IMG_{1000 + page}.jpg")
-        submission = documents.submit_document(document, matter.client.email)
-        if approve:
-            documents.review(submission, approve, True)
-        if reject:
-            documents.review(submission, reject[0], False, reject[1])
-        return submission

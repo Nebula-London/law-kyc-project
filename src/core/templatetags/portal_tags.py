@@ -17,11 +17,12 @@ def filesize(value):
 
 STATUS = {
     "pending": ("Pending", "circle"), "under_review": ("Under review", "clock"), "approved": ("Approved", "check"),
-    "rejected": ("Rejected", "cross"), "staged": ("Not sent", "circle"), "synced": ("In Dropbox", "check"),
-    "failed": ("Sync failed", "cross"),
+    "rejected": ("Rejected", "cross"), "staged": ("Saved", "circle"), "synced": ("In Dropbox", "check"),
+    "failed": ("Sync failed", "cross"), "archived": ("In the archive", "file"), "purged": ("Deleted", "cross"),
 }
 CLIENT_WORDS = {
     "pending": "Not uploaded", "under_review": "Under review", "approved": "Accepted", "rejected": "Action required",
+    "staged": "Saved, not submitted",
 }
 
 

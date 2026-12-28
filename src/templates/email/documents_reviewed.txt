@@ -1,0 +1,20 @@
+Dear {{ first_name|safe }},
+
+We have checked the documents you submitted.{% if not rejected %} Everything we checked has been accepted.{% endif %}
+{% if rejected %}
+Please send {{ rejected|length|pluralize:"this,these" }} again:
+{% for i in rejected %}
+{{ i.name|safe }}
+Reason: {{ i.reason|safe }}
+{% endfor %}{% endif %}{% if accepted %}
+Accepted:
+{% for name in accepted %}- {{ name|safe }}
+{% endfor %}{% endif %}{% if still_needed %}
+Still to come from you:
+{% for name in still_needed %}- {{ name|safe }}
+{% endfor %}{% endif %}
+{% if rejected %}Review Feedback & Re-upload{% else %}Open My Documents{% endif %}: {{ link|safe }}
+
+{{ contact_name|safe }}
+{{ firm.firm_name|safe }}
+Reference {{ case_reference|safe }}

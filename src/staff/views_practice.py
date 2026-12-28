@@ -17,7 +17,7 @@ from notifications.services import queue_email
 from practice import services
 from practice.models import Communication, Deadline, FileReview, Letter, LetterTemplate, PostItem, TimeEntry
 
-from .access import module_required
+from .access import module_required, own
 from .forms import CommunicationForm, DeadlineForm, MessageForm, OpeningForm, TimeForm
 from .views import get_matter, matter_context
 
@@ -38,7 +38,7 @@ def csv_response(name, header, rows):
 
 @module_required(3)
 def letters(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     if request.method == "POST":
         template = get_object_or_404(LetterTemplate, pk=request.POST.get("template") or 0, is_archived=False)
         return redirect("staff:letter", services.create_letter(matter, template, request.user).pk)
@@ -50,7 +50,7 @@ def letters(request, pk):
 
 @module_required(3)
 def letter(request, pk):
-    row = get_object_or_404(Letter.objects.select_related("matter__client", "matter__responsible", "file"), pk=pk)
+    row = get_object_or_404(own(request, Letter.objects.all()).select_related("matter__client", "matter__responsible", "file"), pk=pk)
     if request.method == "POST" and row.status == Letter.Status.DRAFT:
         action = request.POST.get("action")
         if action == "delete":
@@ -77,7 +77,7 @@ def letter(request, pk):
 
 @module_required(3)
 def opening(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     row = getattr(matter, "opening", None)
     if row is None:
         raise Http404
@@ -102,7 +102,7 @@ def opening(request, pk):
 
 @module_required(3)
 def dates(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     suggestion = services.visa_expiry_suggestion(matter)
     initial = {"kind": "visa_expiry", "date": suggestion} if suggestion else None
     form = DeadlineForm(request.POST or None, initial=initial)
@@ -122,7 +122,7 @@ def dates(request, pk):
 @module_required(3)
 @require_POST
 def deadline_done(request, pk):
-    row = get_object_or_404(Deadline, pk=pk)
+    row = get_object_or_404(own(request, Deadline.objects.all()), pk=pk)
     row.done_at = None if row.done_at else timezone.now()
     row.save(update_fields=["done_at"])
     audit.record("deadline.done" if row.done_at else "deadline.reopened", row.label, request=request, matter=row.matter)
@@ -132,7 +132,7 @@ def deadline_done(request, pk):
 @module_required(3)
 @require_POST
 def review_complete(request, pk):
-    row = get_object_or_404(FileReview, pk=pk, completed_at=None)
+    row = get_object_or_404(own(request, FileReview.objects.all()), pk=pk, completed_at=None)
     checks, actions = request.POST.getlist("checks"), request.POST.get("actions", "")
     if len(checks) < len(FileReview.CHECKS) and not actions.strip():
         messages.error(request, "Say what action is needed for anything you left unticked.")
@@ -146,17 +146,17 @@ def review_complete(request, pk):
 def compliance(request):
     today = timezone.localdate()
     return render(request, "staff/compliance.html", {
-        "deadlines": Deadline.objects.filter(done_at=None).exclude(matter__status="closed").select_related("matter__client")[:200],
-        "reviews": FileReview.objects.filter(completed_at=None, due_on__lte=today + timedelta(days=30)).exclude(
+        "deadlines": own(request, Deadline.objects.filter(done_at=None)).exclude(matter__status="closed").select_related("matter__client")[:200],
+        "reviews": own(request, FileReview.objects.filter(completed_at=None, due_on__lte=today + timedelta(days=30))).exclude(
             matter__status="closed").select_related("matter__client", "matter__responsible")[:200],
-        "post": PostItem.objects.filter(posted_at=None).select_related("matter__client", "file"),
+        "post": own(request, PostItem.objects.filter(posted_at=None)).select_related("matter__client", "file"),
     })
 
 
 @module_required(3)
 @require_POST
 def post_done(request, pk):
-    row = get_object_or_404(PostItem, pk=pk, posted_at=None)
+    row = get_object_or_404(own(request, PostItem.objects.all()), pk=pk, posted_at=None)
     row.posted_at, row.posted_by = timezone.now(), request.user
     row.save()
     audit.record("post.sent", f"Posted: {row.title}", request=request, matter=row.matter)
@@ -168,7 +168,7 @@ def post_done(request, pk):
 
 @module_required(4)
 def comms(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     which = request.POST.get("form")
     log_form = CommunicationForm(request.POST if which == "log" else None, initial={"at": timezone.localtime(), "kind": "telephone"})
     message_form = MessageForm(request.POST if which == "message" else None, prefix="msg")
@@ -208,18 +208,18 @@ def comms(request, pk):
 def unfiled(request):
     """Emails the system would not guess about."""
     if request.method == "POST":
-        row = get_object_or_404(Communication, pk=request.POST.get("email"), matter=None)
+        row = get_object_or_404(services.unfiled_for(request.user), pk=request.POST.get("email"))
         if request.POST.get("action") == "ignore":
             row.is_ignored = True
         else:
-            row.matter = get_object_or_404(Matter, pk=request.POST.get("matter"))
+            row.matter = get_object_or_404(Matter.objects.for_user(request.user), pk=request.POST.get("matter"))
             audit.record("email.filed", f"Email filed by hand: {row.subject}", request=request, matter=row.matter)
         row.save()
         messages.success(request, "Done.")
         return redirect("staff:unfiled")
     return render(request, "staff/unfiled.html", {
-        "emails": Communication.objects.filter(matter=None, is_ignored=False),
-        "matters": Matter.objects.open().select_related("client").order_by("client__last_name")})
+        "emails": services.unfiled_for(request.user),
+        "matters": Matter.objects.for_user(request.user).open().select_related("client").order_by("client__last_name")})
 
 
 # --- Module 5 -------------------------------------------------------------------------------
@@ -232,7 +232,7 @@ def _totals(entries):
 
 @module_required(5)
 def matter_time(request, pk):
-    matter = get_matter(pk)
+    matter = get_matter(request, pk)
     form = TimeForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         row = form.save(commit=False)
@@ -248,7 +248,7 @@ def matter_time(request, pk):
 @module_required(5)
 @require_POST
 def time_delete(request, pk):
-    row = get_object_or_404(TimeEntry, pk=pk)
+    row = get_object_or_404(own(request, TimeEntry.objects.all()), pk=pk)
     if row.user_id != request.user.pk and not request.user.is_firm_admin:
         messages.error(request, "You can only remove your own time.")
     else:

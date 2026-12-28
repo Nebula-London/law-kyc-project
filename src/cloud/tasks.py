@@ -22,11 +22,9 @@ def sync_file(pk):
     with transaction.atomic():
         stored = (
             StoredFile.objects.select_for_update(skip_locked=True, of=("self",))
-            .filter(pk=pk).exclude(sync=StoredFile.Sync.STAGED).first()
+            .filter(pk=pk, sync__in=[StoredFile.Sync.PENDING, StoredFile.Sync.FAILED]).first()
         )
         if stored is None or not stored.target_path:
-            return
-        if stored.sync == StoredFile.Sync.SYNCED:
             return
         try:
             backend = get_backend()

@@ -7,6 +7,15 @@ from django.utils import timezone
 from core.models import Counter, FirmSettings, UUIDModel
 
 
+class ClientQuerySet(models.QuerySet):
+    def for_user(self, user):
+        """The one place that decides who may see a client: administrators see
+        everyone, a Solicitor or Consultant sees only clients assigned to them."""
+        if user.is_firm_admin:
+            return self
+        return self.filter(assigned_to=user) if user.can_have_clients else self.none()
+
+
 class Client(UUIDModel):
     number = models.PositiveIntegerField(unique=True, editable=False)
     first_name = models.CharField(max_length=100)
@@ -18,6 +27,10 @@ class Client(UUIDModel):
     link_version = models.PositiveIntegerField(default=1, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
+    # Set to whoever creates the client. Only an administrator can move a client to someone else.
+    assigned_to = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="clients")
+
+    objects = ClientQuerySet.as_manager()
 
     class Meta:
         ordering = ["last_name", "first_name"]
@@ -41,6 +54,9 @@ class Client(UUIDModel):
 
 
 class MatterQuerySet(models.QuerySet):
+    def for_user(self, user):
+        return self.filter(client__in=Client.objects.for_user(user)) if not user.is_firm_admin else self
+
     def open(self):
         return self.exclude(status=Matter.Status.CLOSED)
 
@@ -58,6 +74,7 @@ class Matter(UUIDModel):
     case_reference = models.CharField(max_length=60, unique=True)
     title = models.CharField("Matter type", max_length=150)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    # Always the person the client is assigned to. clients.services keeps the two together.
     responsible = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="matters",
         verbose_name="Person responsible",
@@ -79,7 +96,7 @@ class Matter(UUIDModel):
     next_reminder_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     submission_notice_at = models.DateTimeField(null=True, blank=True, db_index=True)
-    rejection_notice_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    review_notice_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     objects = MatterQuerySet.as_manager()
 

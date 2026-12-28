@@ -4,12 +4,13 @@ Both offer the same operations, and each one is safe to repeat.
 """
 import hashlib
 import shutil
+from pathlib import Path
 
 import dropbox
 from django.conf import settings
 from dropbox.common import PathRoot
 from dropbox.exceptions import ApiError, AuthError, DropboxException
-from dropbox.files import WriteMode
+from dropbox.files import CommitInfo, UploadSessionCursor, WriteMode
 
 
 class CloudError(Exception):
@@ -27,8 +28,17 @@ def content_hash(data):
     return hashlib.sha256(digests).hexdigest()
 
 
+def file_content_hash(path):
+    digests = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while block := handle.read(4 * 1024 * 1024):
+            digests.update(hashlib.sha256(block).digest())
+    return digests.hexdigest()
+
+
 class DropboxBackend:
     label = "Dropbox"
+    CHUNK = 32 * 1024 * 1024  # Dropbox wants multiples of 4 MB
 
     def __init__(self, client):
         self.client = client
@@ -101,6 +111,53 @@ class DropboxBackend:
         except (ApiError, AuthError, DropboxException) as exc:
             raise CloudError(f"Download failed: {exc}") from exc
 
+    def upload_file(self, path, local):
+        """For case archives, which can be far bigger than one request allows."""
+        commit = CommitInfo(path=path, mode=WriteMode.add, autorename=True, mute=True)
+        size = Path(local).stat().st_size
+        try:
+            with open(local, "rb") as handle:
+                session = self.client.files_upload_session_start(handle.read(self.CHUNK)).session_id
+                while handle.tell() < size:
+                    cursor = UploadSessionCursor(session_id=session, offset=handle.tell())
+                    self.client.files_upload_session_append_v2(handle.read(self.CHUNK), cursor)
+                cursor = UploadSessionCursor(session_id=session, offset=size)
+                meta = self.client.files_upload_session_finish(b"", cursor, commit)
+        except (ApiError, AuthError, DropboxException) as exc:
+            raise CloudError(f"Upload failed: {exc}") from exc
+        if meta.content_hash != file_content_hash(local):
+            raise CloudError("Dropbox received a different archive from the one we sent.")
+        return meta.path_display
+
+    def chunks(self, path):
+        """Yields a large file a piece at a time."""
+        try:
+            yield from self.client.files_download(path)[1].iter_content(1024 * 1024)
+        except (ApiError, AuthError, DropboxException) as exc:
+            raise CloudError(f"Download failed: {exc}") from exc
+
+    def delete(self, path):
+        """Deleting something already gone counts as done."""
+        try:
+            self.client.files_delete_v2(path)
+        except ApiError as exc:
+            error = exc.error
+            if not (error.is_path_lookup() and error.get_path_lookup().is_not_found()):
+                raise CloudError(f"Could not delete {path}: {error}") from exc
+        except (AuthError, DropboxException) as exc:
+            raise CloudError(str(exc)) from exc
+
+    def remove_if_empty(self, path):
+        """Never removes a folder that still holds something, such as a file staff added by hand."""
+        try:
+            listing = self.client.files_list_folder(path, limit=1)
+        except ApiError:
+            return
+        except (AuthError, DropboxException) as exc:
+            raise CloudError(str(exc)) from exc
+        if not listing.entries and not listing.has_more:
+            self.delete(path)
+
     def web_link(self, path):
         from urllib.parse import quote
 
@@ -161,6 +218,34 @@ class FolderBackend:
             return self._local(path).read_bytes()
         except OSError as exc:
             raise CloudError(f"{path} is missing.") from exc
+
+    def upload_file(self, path, local):
+        target = self._local(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target = self._free_name(target)
+        partial = target.with_name(f".{target.name}.partial")
+        shutil.copyfile(local, partial)
+        if file_content_hash(partial) != file_content_hash(local):
+            partial.unlink(missing_ok=True)
+            raise CloudError("The archive was not written correctly.")
+        partial.replace(target)
+        return "/" + str(target.relative_to(self.root))
+
+    def chunks(self, path):
+        try:
+            with open(self._local(path), "rb") as handle:
+                while block := handle.read(1024 * 1024):
+                    yield block
+        except OSError as exc:
+            raise CloudError(f"{path} is missing.") from exc
+
+    def delete(self, path):
+        self._local(path).unlink(missing_ok=True)
+
+    def remove_if_empty(self, path):
+        folder = self._local(path)
+        if folder != self.root and folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
 
     def web_link(self, path):
         return ""

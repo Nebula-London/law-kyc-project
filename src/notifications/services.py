@@ -16,7 +16,7 @@ MAX_ATTEMPTS = 8
 SUBJECTS = {
     "login_code": "Your Example Legal Services access code",
     "documents_requested": "Please send your documents and information ({case_reference})",
-    "document_rejected": "Please send this again: {first_document} ({case_reference})",
+    "documents_reviewed": "We have checked your documents: {summary} ({case_reference})",
     "client_submitted": "{client_name} has sent {count_label} ({case_reference})",
     "reminder": "Reminder: we are still waiting for {outstanding_label} ({case_reference})",
     "form_flagged": "We have a question about your information form ({case_reference})",

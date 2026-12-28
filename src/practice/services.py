@@ -10,7 +10,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from clients.models import Matter
+from clients.models import Client, Matter
 from core import audit
 from core.models import FirmSettings
 from documents.services import store_generated_pdf
@@ -82,10 +82,11 @@ def _letter_pdf(matter, title, body, address=""):
 
 
 def _file(matter, title, data):
-    from documents.naming import safe_segment
+    from documents.naming import matter_values, safe_segment
 
     stamp = timezone.localtime().strftime("%Y%m%d-%H%M%S")
-    name = f"{matter.client.code}_{safe_segment(title)}_{stamp}.pdf"
+    values = matter_values(matter)
+    name = f"{values['case_ref']}_{values['client_name']}_{safe_segment(title)}_{stamp}.pdf"
     return store_generated_pdf(matter, data, f"{matter.folder}/Letters and Forms", name)
 
 
@@ -326,6 +327,17 @@ def record_inbound(raw):
     if matter:
         audit.record("email.received", f"Email received: {row.subject}", matter=matter, client=sender)
     return row
+
+
+def unfiled_for(user):
+    """Emails nobody has filed. Someone who is not an administrator sees one only
+    when the sender is a client of theirs and of nobody else's."""
+    rows = Communication.objects.filter(matter=None, is_ignored=False)
+    if user.is_firm_admin:
+        return rows
+    mine = set(Client.objects.for_user(user).values_list("email", flat=True))
+    others = set(Client.objects.exclude(pk__in=Client.objects.for_user(user)).values_list("email", flat=True))
+    return rows.filter(sender__in=mine - others)
 
 
 def timeline(matter):

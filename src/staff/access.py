@@ -5,6 +5,8 @@ from django.conf import settings
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 
+from clients.models import Matter
+
 
 def staff_required(view):
     """Signed in with both password and text message. Only finish_staff_challenge
@@ -30,6 +32,13 @@ def admin_required(view):
         return view(request, *args, **kwargs)
 
     return wrapped
+
+
+def own(request, queryset, matter="matter"):
+    """Limits anything that hangs off a matter to clients this person may see."""
+    if request.user.is_firm_admin:
+        return queryset
+    return queryset.filter(**{f"{matter}__in": Matter.objects.for_user(request.user)})
 
 
 def module_required(number):

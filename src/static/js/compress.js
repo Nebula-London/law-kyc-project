@@ -1,13 +1,16 @@
-/* Gets every file under the limit in the browser, before it is sent.
+/* Compresses files over the limit (5 MB) in the browser, before they are sent.
 
-   Photos: the long edge comes down to 3000 px, then JPEG quality and size step
-   down only as far as needed. PDFs over the limit: each page is redrawn as a
-   JPEG and the pages are put into a new PDF. Files already small enough are
-   sent untouched, so originals stay original wherever possible. */
+   Photos: the long edge comes down to 4000 px, then JPEG quality and size step
+   down only as far as needed. PDFs: each page is redrawn as a JPEG and the pages
+   are put into a new PDF. A long one becomes several PDFs, because squeezing 40
+   pages into one 5 MB file would make small print unreadable. Anything under the
+   limit is sent exactly as it is. */
 import { openPdf, drawPage } from "./pdf.js";
 
-const LONG_EDGE = 3000;
-const COMFORTABLE = 2_500_000; // larger photos are slow to send on mobile data
+const LONG_EDGE = 4000;
+const PAGE_BYTES = 300_000; // about 150 dots per inch for a scanned A4 page
+// The server takes these as they are, or converts them itself (HEIC and WebP).
+const ACCEPTED = /^image\/(jpeg|png|webp|heic|heif)$/;
 
 const toBlob = (canvas, quality) => new Promise((resolve, reject) => {
   canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("This photo could not be processed."))), "image/jpeg", quality);
@@ -38,10 +41,15 @@ async function shrink(source, width, height, target, edge = LONG_EDGE) {
   }
 }
 
+/* Returns the files to send: usually one, more when a long PDF had to be split. */
 export async function prepare(file, limit, assets) {
+  if (file.size >= limit && (file.type === "application/pdf" || /\.pdf$/i.test(file.name))) return shrinkPdf(file, limit, assets);
+  return [await prepareOne(file, limit)];
+}
+
+async function prepareOne(file, limit) {
   const name = file.name || "photo.jpg";
-  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(name);
-  if (isPdf) return file.size < limit ? { blob: file, name } : { blob: await shrinkPdf(file, limit, assets), name, shrunk: true };
+  if (file.type === "application/pdf" || /\.pdf$/i.test(name)) return { blob: file, name };
   let bitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -54,10 +62,9 @@ export async function prepare(file, limit, assets) {
     const { width, height } = bitmap;
     const small = scaled(bitmap, ...fit(width, height, 640));
     const quality = assess(small);
-    const plain = file.type === "image/jpeg" || file.type === "image/png";
-    if (plain && file.size < COMFORTABLE && file.size < limit) return { blob: file, name, ...quality };
-    const { blob } = await shrink(bitmap, width, height, Math.min(limit, COMFORTABLE));
-    return { blob, name: name.replace(/\.\w+$/, "") + ".jpg", shrunk: true, ...quality };
+    if (file.size < limit && ACCEPTED.test(file.type)) return { blob: file, name, ...quality };
+    const { blob } = await shrink(bitmap, width, height, limit);
+    return { blob, name: name.replace(/\.\w+$/, "") + ".jpg", shrunk: file.size >= limit, ...quality };
   } finally {
     bitmap.close();
   }
@@ -111,10 +118,23 @@ async function shrinkPdf(file, limit, assets) {
       ? "This PDF needs a password to open. Please save an unlocked copy or take photos of the pages."
       : "This PDF is damaged and will not open. Please send it again or use photos.");
   }
-  const budget = (limit * 0.97 - 2000 * pdf.numPages) / pdf.numPages;
-  if (budget < 45_000) throw new Error(`This PDF has ${pdf.numPages} pages and is too big to send in one go. Please split it into parts.`);
+  const room = limit * 0.97;
+  const parts = Math.ceil(pdf.numPages / Math.floor(room / PAGE_BYTES));
+  const perPart = Math.ceil(pdf.numPages / parts);
+  const budget = room / perPart - 2000;
+  const files = [];
+  for (let part = 1; part <= parts; part += 1) {
+    const pages = await redraw(pdf, (part - 1) * perPart + 1, Math.min(part * perPart, pdf.numPages), budget);
+    const blob = imagesToPdf(pages);
+    if (blob.size >= limit) throw new Error("This PDF cannot be made small enough. Please split it into parts.");
+    files.push({ blob, name: parts > 1 ? file.name.replace(/(\.pdf)?$/i, ` (part ${part} of ${parts}).pdf`) : file.name, shrunk: true });
+  }
+  return files;
+}
+
+async function redraw(pdf, first, last, budget) {
   const pages = [];
-  for (let number = 1; number <= pdf.numPages; number += 1) {
+  for (let number = first; number <= last; number += 1) {
     const page = await pdf.getPage(number);
     const { width, height } = page.getViewport({ scale: 1 });
     const edge = Math.min(2400, Math.max(width, height) * 200 / 72); // 200 dots per inch
@@ -123,9 +143,7 @@ async function shrinkPdf(file, limit, assets) {
     pages.push({ jpeg: new Uint8Array(await small.blob.arrayBuffer()), pixels: [small.canvas.width, small.canvas.height], size: [width, height] });
     page.cleanup();
   }
-  const blob = imagesToPdf(pages);
-  if (blob.size >= limit) throw new Error("This PDF cannot be made small enough. Please split it into parts.");
-  return blob;
+  return pages;
 }
 
 /* Writes a minimal PDF with one JPEG per page. */

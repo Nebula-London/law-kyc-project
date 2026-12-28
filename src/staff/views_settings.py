@@ -1,5 +1,7 @@
 from django.conf import settings
 from django.contrib import messages
+from django.db import transaction
+from django.db.models import ProtectedError
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -70,14 +72,14 @@ def file_names(request):
 def categories(request):
     return render(request, "staff/settings/categories.html", {
         "tab": "documents", "title": "Document categories",
-        "categories": DocumentCategory.objects.prefetch_related("types"), "show_archived": request.GET.get("archived") == "1",
+        "categories": DocumentCategory.objects.prefetch_related("types__groups"), "show_archived": request.GET.get("archived") == "1",
     })
 
 
 @admin_required
 def category_edit(request, pk=None):
     row = get_object_or_404(DocumentCategory, pk=pk) if pk else None
-    form = forms.CategoryForm(request.POST or None, instance=row, initial={"position": DocumentCategory.objects.count()})
+    form = forms.CategoryForm(request.POST or None, instance=row, initial=None if row else {"position": DocumentCategory.objects.count()})
     return _save(request, form, f"Category {row or 'added'}", "staff:settings_documents") or render(
         request, "staff/settings/form.html",
         {"form": form, "tab": "documents", "title": f"Edit {row.name}" if row else "New category", "back": "staff:settings_documents"})
@@ -86,7 +88,7 @@ def category_edit(request, pk=None):
 @admin_required
 def type_edit(request, pk=None):
     row = get_object_or_404(DocumentType, pk=pk) if pk else None
-    form = forms.DocumentTypeForm(request.POST or None, instance=row, initial={"category": request.GET.get("category")})
+    form = forms.DocumentTypeForm(request.POST or None, instance=row, initial=None if row else {"category": request.GET.get("category")})
     if row is None:
         form.fields["category"].queryset = DocumentCategory.objects.filter(is_archived=False)
     return _save(request, form, f"Document {row or 'added'}", "staff:settings_documents") or render(
@@ -113,6 +115,26 @@ def archive(request, kind, pk):
 
 
 @admin_required
+@require_POST
+def delete(request, kind, pk):
+    """For mistakes and leftovers. Anything a case has used can only be archived."""
+    if kind not in ("category", "type", "group"):
+        raise Http404
+    row = get_object_or_404(ARCHIVABLE[kind], pk=pk)
+    name = str(row)
+    try:
+        with transaction.atomic():
+            row.delete()
+    except ProtectedError:
+        reason = "it still has documents under it, or cases have used it" if kind == "category" else "cases have already used it"
+        messages.error(request, f"{name} cannot be deleted because {reason}. Archive it instead.")
+    else:
+        audit.record("settings.changed", f"{name} deleted", request=request)
+        messages.success(request, f"{name} deleted.")
+    return redirect("staff:settings_groups" if kind == "group" else "staff:settings_documents")
+
+
+@admin_required
 def groups(request):
     return render(request, "staff/settings/groups.html", {
         "tab": "groups", "title": "Document groups",
@@ -123,7 +145,7 @@ def groups(request):
 @admin_required
 def group_edit(request, pk=None):
     row = get_object_or_404(DocumentGroup, pk=pk) if pk else None
-    form = forms.GroupForm(request.POST or None, instance=row, initial={"position": DocumentGroup.objects.count()})
+    form = forms.GroupForm(request.POST or None, instance=row, initial=None if row else {"position": DocumentGroup.objects.count()})
     if request.method == "POST" and form.is_valid():
         group = form.save()
         wanted = {int(i) for i in request.POST.getlist("doc") if i.isdigit()}
@@ -188,6 +210,10 @@ def staff_edit(request, pk=None):
                 messages.success(request, f"Account created. {person.email} has been sent a link to set a password.")
             else:
                 messages.success(request, "Account saved.")
+                left = person.clients.count()
+                if left and not (person.is_active and person.can_have_clients):
+                    messages.warning(request, f"{left} client{'s are' if left != 1 else ' is'} still assigned to {person.username}, who can no longer "
+                                              "see them. Only administrators can. Open each client to assign them to someone else.")
             return redirect("staff:settings_staff")
     return render(request, "staff/settings/form.html", {
         "form": form, "tab": "staff", "title": f"Edit {row.display_name}" if row else "New staff account", "back": "staff:settings_staff"})

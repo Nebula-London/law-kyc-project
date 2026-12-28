@@ -11,6 +11,13 @@ if (requirements) {
     const extras = $$('input[name^="keep-"]:checked', requirements).length + $$('input[name="extra-name"]', requirements).filter((i) => i.value.trim()).length;
     $("[data-count]", requirements).textContent = $$("[data-doc]:checked", requirements).length + extras;
   };
+  // Opens each guidance box tall enough to read in full.
+  for (const details of $$("details.extra", requirements)) {
+    details.addEventListener("toggle", () => {
+      const box = $("textarea", details);
+      if (details.open) box.style.height = `${box.scrollHeight + 4}px`;
+    });
+  }
   requirements.addEventListener("change", sync);
   requirements.addEventListener("input", sync);
   sync();

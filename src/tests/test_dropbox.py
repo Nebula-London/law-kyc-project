@@ -16,7 +16,7 @@ from cloud.models import DropboxConnection
 from documents import services as documents
 from documents.models import StoredFile
 
-from .conftest import jpeg
+from .conftest import jpeg, submit
 
 
 class FakeDropbox(requests.Session):
@@ -28,6 +28,7 @@ class FakeDropbox(requests.Session):
         response = requests.Response()
         response.status_code = status
         response._content = content if content is not None else json.dumps(body).encode()
+        response._content_consumed = True
         response.headers.update({"Content-Type": "application/json", "x-dropbox-request-id": "test", **(headers or {})})
         return response
 
@@ -67,6 +68,34 @@ class FakeDropbox(requests.Session):
                 return self.reply(409, {"error_summary": "from_lookup/not_found/", "error": {".tag": "from_lookup", "from_lookup": {".tag": "not_found"}}})
             self.files[arg["to_path"]] = self.files.pop(arg["from_path"])
             return self.reply(200, {"metadata": {".tag": "file", **self.meta(arg["to_path"])}})
+        if route == "files/upload_session/start":
+            self.session = data
+            return self.reply(200, {"session_id": "s1"})
+        if route == "files/upload_session/append_v2":
+            assert arg["cursor"]["offset"] == len(self.session)
+            self.session += data
+            return self.reply(200, {})
+        if route == "files/upload_session/finish":
+            assert arg["cursor"]["offset"] == len(self.session)
+            self.files[arg["commit"]["path"]] = self.session
+            return self.reply(200, self.meta(arg["commit"]["path"]))
+        if route == "files/delete_v2":
+            path = arg["path"]
+            if path in self.folders:
+                self.folders.discard(path)
+                return self.reply(200, {"metadata": {".tag": "folder", "name": "x", "id": "id:" + "b" * 22, "path_lower": path.lower(), "path_display": path}})
+            if path not in self.files:
+                return self.reply(409, {"error_summary": "path_lookup/not_found/", "error": {".tag": "path_lookup", "path_lookup": {".tag": "not_found"}}})
+            meta = self.meta(path)
+            del self.files[path]
+            return self.reply(200, {"metadata": {".tag": "file", **meta}})
+        if route == "files/list_folder":
+            path = arg["path"]
+            inside = [f for f in self.files if f.startswith(path + "/")] + [f for f in self.folders if f.startswith(path + "/")]
+            if path not in self.folders and not inside:
+                return self.reply(409, {"error_summary": "path/not_found/", "error": {".tag": "path", "path": {".tag": "not_found"}}})
+            entries = [{".tag": "folder", "name": f.rsplit("/", 1)[1], "id": "id:" + "b" * 22, "path_lower": f.lower(), "path_display": f} for f in inside[:1]]
+            return self.reply(200, {"entries": entries, "cursor": "c", "has_more": False})
         if route == "files/get_metadata":
             if arg["path"] in self.files:
                 return self.reply(200, {".tag": "file", **self.meta(arg["path"])})
@@ -136,7 +165,7 @@ def test_whole_workflow_on_dropbox(fake, make_matter, commit, solicitor):
     for seed in (1, 2):
         with commit():
             documents.stage_file(document, jpeg(seed=seed), "x.jpg")
-            submission = documents.submit_document(document, "priya@example.com")
+            submission = submit(document)
         with commit():
             documents.review(submission, solicitor, False, "Blurry")
     assert len(fake.files) == 2 and len([f for f in fake.files if "/Archive/" in f and "_v1" in f]) == 1
@@ -151,7 +180,7 @@ def test_dropbox_trouble_leaves_the_file_waiting(fake, make_matter, commit, stat
     documents.stage_file(document, jpeg(), "x.jpg")
     fake.fail_next = [fake.reply(status, body), fake.reply(status, body), fake.reply(status, body)]
     with commit():
-        submission = documents.submit_document(document, "priya@example.com")
+        submission = submit(document)
     stored = submission.files.get()
     assert stored.sync == "failed" and stored.local_name
     fake.fail_next = []
@@ -168,7 +197,7 @@ def test_files_wait_until_dropbox_is_connected(fake, settings, make_matter, comm
     document = matter.documents.first()
     with commit():
         documents.stage_file(document, jpeg(), "x.jpg")
-        documents.submit_document(document, "priya@example.com")
+        submit(document)
     assert StoredFile.objects.get().sync == "pending"
     settings.CLOUD_BACKEND = "dropbox"
     assert b"Dropbox is not connected" in staff_browser(solicitor).get("/staff/").content
@@ -190,3 +219,27 @@ def test_refresh_token_is_encrypted(solicitor):
     with connection.cursor() as cursor:
         cursor.execute("SELECT refresh_token FROM cloud_dropboxconnection")
         assert "very-secret" not in cursor.fetchone()[0]
+
+
+def test_case_archive_on_dropbox(fake, make_matter, commit, solicitor, monkeypatch):
+    """Zips, uploads in several pieces, removes the originals, and leaves a stranger's file alone."""
+    from clients.models import Matter
+    from clients.services import close_matter, reopen_matter
+
+    monkeypatch.setattr(DropboxBackend, "CHUNK", 1000)
+    matter = make_matter()
+    document = matter.documents.get(name="Passport - Main Applicant")
+    with commit():
+        documents.stage_file(document, jpeg(), "x.jpg")
+        stored = submit(document).files.get()
+    by_hand = f"{matter.folder}/Financial Records/added by staff.txt"
+    fake.files[by_hand] = b"not ours"
+    with commit():
+        close_matter(Matter.objects.get(pk=matter.pk), solicitor)
+    left = sorted(fake.files)
+    assert len(left) == 2 and by_hand in left and any(f.endswith(".zip") and "Case-Archive" in f for f in left)
+    assert f"{matter.folder}/Proof of Identity" not in fake.folders and f"{matter.folder}/Financial Records" in fake.folders
+    with commit():
+        reopen_matter(Matter.objects.get(pk=matter.pk), solicitor)
+    stored.refresh_from_db()
+    assert stored.sync == "synced" and stored.cloud_path in fake.files

@@ -12,14 +12,14 @@ from notifications.models import OutboundEmail
 from notifications.services import queue_email
 from notifications.tasks import retry_queued_emails, send_due_notices
 
-from .conftest import jpeg
+from .conftest import jpeg, submit
 
 
 def send(matter, commit, name="Passport - Main Applicant", seed=0):
     document = matter.documents.get(name=name)
     with commit():
         documents.stage_file(document, jpeg(seed=seed), "x.jpg")
-        return documents.submit_document(document, "priya@example.com")
+        return submit(document)
 
 
 def test_invitation_matches_the_specification(matter):
@@ -53,34 +53,99 @@ def test_solicitor_is_told_about_uploads_and_resolved_rejections(matter, commit,
     assert "replaces an earlier one" in mail.outbox[-1].body
 
 
-def test_uploads_close_together_become_one_alert(matter, commit):
-    FirmSettings.objects.update(submission_notice_minutes=10)
+def test_saving_over_several_visits_then_one_submit_sends_one_email(matter, client_browser, commit):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    base = f"/portal/matters/{matter.pk}/documents/"
+    names = ("Passport - Main Applicant", "Marriage Certificate", "Proof of Address - Document 1")
+    before = None
+    for seed, name in enumerate(names):
+        browser = client_browser("priya@example.com")  # signs in again each time
+        before = before or len(mail.outbox)
+        document = matter.documents.get(name=name)
+        with commit():
+            browser.post(f"{base}{document.pk}/upload/", {"file": SimpleUploadedFile("x.jpg", jpeg(seed=seed))})
+            browser.post(f"{base}{document.pk}/save/", {"note": ""})
+    with commit():
+        send_due_notices()
+    staff = [m for m in mail.outbox if m.to == ["alex@firm.example"]]
+    assert staff == [], "nothing goes to the legal team while the client is still saving"
+    page = browser.get(base).content.decode()
+    assert page.count("Saved, not submitted") == 6 and "Submit 3 documents to" in page and page.count(">Submit") == 1
+    with commit():
+        browser.post(f"{base}submit/")
+        browser.post(f"{base}submit/")  # double click
+        send_due_notices()
+    staff = [m for m in mail.outbox if m.to == ["alex@firm.example"]]
+    assert len(staff) == 1 and "3 documents" in staff[0].subject and all(n in staff[0].body for n in names)
+
+
+def review_all(matter, commit, solicitor, decisions):
+    with commit():
+        for seed, name in enumerate(decisions):
+            documents.stage_file(matter.documents.get(name=name), jpeg(seed=seed), "x.jpg")
+        sent = {s.document.name: s for s in documents.submit_all(matter, "priya@example.com")}
     before = len(mail.outbox)
-    for seed, name in enumerate(("Passport - Main Applicant", "Marriage Certificate", "Council Tax Bill")):
-        send(matter, commit, name, seed)
-    with commit():
-        send_due_notices()
-    assert len(mail.outbox) == before, "still inside the window"
-    Matter.objects.update(submission_notice_at=timezone.now() - timedelta(seconds=1))
-    with commit():
-        send_due_notices()
-    assert len(mail.outbox) == before + 1 and "3 documents" in mail.outbox[-1].subject
-    with commit():
-        send_due_notices()
-    assert len(mail.outbox) == before + 1
+    counts = []
+    for name, reason in decisions.items():
+        with commit():
+            documents.review(sent[name], solicitor, not reason, reason)
+        counts.append(len(mail.outbox) - before)
+    return counts
 
 
-def test_slip_corrected_inside_the_window_never_reaches_the_client(matter, commit, solicitor):
-    FirmSettings.objects.update(rejection_notice_minutes=5)
-    submission = send(matter, commit)
-    with commit():
-        documents.review(submission, solicitor, False, "Oops")
-        documents.review(submission, solicitor, True)
-    Matter.objects.update(rejection_notice_at=timezone.now() - timedelta(seconds=1))
+def test_client_gets_one_email_when_the_whole_round_is_reviewed(matter, commit, solicitor):
+    counts = review_all(matter, commit, solicitor, {
+        "Passport - Main Applicant": "", "Marriage Certificate": "Page 2 is blurry", "Employer Letter": "Too old", "6 Months Payslips": ""})
+    assert counts == [0, 0, 0, 1], "no email until the last document has been reviewed"
+    message = mail.outbox[-1]
+    assert message.to == ["priya@example.com"] and "2 accepted, 2 to send again" in message.subject
+    for text in ("Passport - Main Applicant", "6 Months Payslips", "Page 2 is blurry", "Too old", "Proof of Address - Document 1"):
+        assert text in message.body
     before = len(mail.outbox)
     with commit():
         send_due_notices()
     assert len(mail.outbox) == before
+
+
+def test_approvals_alone_are_also_one_email(matter, commit, solicitor):
+    assert review_all(matter, commit, solicitor, {"Passport - Main Applicant": "", "Marriage Certificate": ""}) == [0, 1]
+    assert "2 accepted" in mail.outbox[-1].subject and "Everything we checked has been accepted" in mail.outbox[-1].body
+
+
+def test_solicitor_can_send_the_results_early(matter, commit, solicitor, staff_browser):
+    browser = staff_browser(solicitor)
+    with commit():
+        for seed, name in enumerate(("Passport - Main Applicant", "Marriage Certificate")):
+            documents.stage_file(matter.documents.get(name=name), jpeg(seed=seed), "x.jpg")
+        first, second = documents.submit_all(matter, "priya@example.com")
+    with commit():
+        documents.review(first, solicitor, True)
+    assert "1 decision not emailed to the client yet" in browser.get(f"/staff/matters/{matter.pk}/").content.decode()
+    before = len(mail.outbox)
+    with commit():
+        browser.post(f"/staff/matters/{matter.pk}/do/send-results/")
+        browser.post(f"/staff/matters/{matter.pk}/do/send-results/")
+    assert len(mail.outbox) == before + 1
+    with commit():
+        documents.review(second, solicitor, False, "Blurry")
+    assert len(mail.outbox) == before + 2 and first.document.name not in mail.outbox[-1].body, "only what is new"
+
+
+def test_slip_corrected_in_time_never_reaches_the_client(matter, commit, solicitor):
+    FirmSettings.objects.update(review_notice_minutes=5)
+    submission = send(matter, commit)
+    before = len(mail.outbox)
+    with commit():
+        documents.review(submission, solicitor, False, "Oops")
+        send_due_notices()
+    assert len(mail.outbox) == before, "still inside the wait"
+    with commit():
+        documents.review(submission, solicitor, True)
+    Matter.objects.update(review_notice_at=timezone.now() - timedelta(seconds=1))
+    with commit():
+        send_due_notices()
+    assert len(mail.outbox) == before + 1 and "Oops" not in mail.outbox[-1].body and "1 accepted" in mail.outbox[-1].subject
 
 
 def due_now():
